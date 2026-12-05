@@ -1,6 +1,5 @@
 """Тести вузлів route, respond, agent і графа загалом без моделі: підроблені історії та відповіді."""
 
-import time
 from datetime import datetime
 
 import pytest
@@ -10,30 +9,8 @@ import config
 from agent import AgentState, PromptsError, agent, build_graph, prepare_agent, respond, route, run_agent
 from histories import ai_call, history_no_call, history_no_repeat, history_repeat, history_sources
 from prompts import SYSTEM_PROMPTS
+from fakes import FakeModel, SlowModel
 from response import STOP_REASONS, ModelAnswer, answer_request, collect_sources
-
-
-# ============================== Підроблена модель ==============================
-
-
-class FakeModel:
-    """Підроблена модель: запам'ятовує останній запит і повертає готові відповіді по черзі."""
-
-    def __init__(self, *replies: AIMessage | ModelAnswer) -> None:
-        self.replies = list(replies)  # *replies — кортеж, з нього не можна виймати pop
-        self.request = None
-
-    def invoke(self, request: list) -> AIMessage | ModelAnswer:
-        self.request = request
-        return self.replies.pop(0)
-
-
-class SlowModel(FakeModel):
-    """Підроблена модель, що відповідає через 50 мс: для перевірки часу кроків."""
-
-    def invoke(self, request):
-        time.sleep(0.05)
-        return super().invoke(request)
 
 
 # ============================== route ==============================

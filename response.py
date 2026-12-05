@@ -5,6 +5,8 @@ from typing import Literal
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from pydantic import BaseModel, Field
 
+from prompts import schema_fields
+
 
 ANSWER_STATUSES = Literal["answered", "no_data", "unsupported", "needs_clarification"]
 ANSWER_INSTRUCTION = "Оформи свою останню відповідь: заповни поля, текст відповіді не скорочуй. Поля:"
@@ -62,10 +64,7 @@ def answer_request(messages: list) -> list:
     бо без них gemma через Ollama плутала статуси (проба: 4 з 6 без описів, 6 з 6 з описами).
     """
     # описи беремо зі схеми, щоб не писати їх двічі
-    properties = ModelAnswer.model_json_schema()["properties"]
-
-    lines = [f"- {name}: {field['description']}" for name, field in properties.items()]
-    text = ANSWER_INSTRUCTION + "\n" + "\n".join(lines)
+    text = ANSWER_INSTRUCTION + "\n" + schema_fields(ModelAnswer)
 
     return messages + [HumanMessage(text)]
 
