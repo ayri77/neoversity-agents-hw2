@@ -417,3 +417,45 @@ def compare_snapshots(start: datetime, end: datetime, sections: list[str]) -> di
                 result["sections"][section] = _diff_section(old_section, new_section, key)
 
     return result
+
+
+# ============================== Зведення даних для планувальника ==============================
+
+
+def _times_until_now(records: list[dict], field: str) -> list[datetime]:
+    """Час записів не пізніше за config.now(), у часовому поясі config, за зростанням."""
+    now = config.now()
+    times = (datetime.fromisoformat(record[field]) for record in records)
+    return sorted(t.astimezone(timezone) for t in times if t <= now)
+
+
+def data_summary(metrics_path: Path = METRICS_PATH, inventory_path: Path = INVENTORY_PATH) -> str:
+    """Які дані є станом на config.now(): текст для промпту планувальника, без самих значень.
+
+    Метрики — по днях, бо між ними бувають розриви в тижні; знімки — діапазоном. Записи після
+    «зараз» не враховуються, як і в інструментах. Файли читаються щоразу: змінилися дані — змінилось
+    і зведення.
+    """
+    metric_times = _times_until_now(_load_metrics(metrics_path), "timestamp")
+    snapshot_times = _times_until_now(_load_inventory(inventory_path), "collected_at")
+
+    metrics_line = f"- метрики {', '.join(METRIC_FIELDS)}"
+    if metric_times:
+        days = sorted({t.strftime("%Y-%m-%d") for t in metric_times})
+        metrics_line += (
+            f": замірів {len(metric_times)}, дні: {', '.join(days)};"
+            f" останній замір: {metric_times[-1]:%Y-%m-%d %H:%M}"
+        )
+    else:
+        metrics_line += ": замірів немає"
+
+    snapshots_line = f"- знімки системи ({', '.join(INVENTORY_SECTIONS)})"
+    if snapshot_times:
+        snapshots_line += (
+            f": знімків {len(snapshot_times)}, з {snapshot_times[0]:%Y-%m-%d} до {snapshot_times[-1]:%Y-%m-%d};"
+            f" останній знімок: {snapshot_times[-1]:%Y-%m-%d %H:%M}"
+        )
+    else:
+        snapshots_line += ": знімків немає"
+
+    return "Наявні дані:\n" + metrics_line + "\n" + snapshots_line

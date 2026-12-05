@@ -11,6 +11,7 @@ import config
 from agent import _make_llm, LLM_TOOLS
 from planning import Plan
 from prompts import PLANNER_PROMPT, schema_fields, tools_menu
+from tools import data_summary
 
 
 class PlanExecuteState(TypedDict):
@@ -24,11 +25,11 @@ class PlanExecuteState(TypedDict):
 
 def planner(state: PlanExecuteState, planner_llm:Runnable) -> Command[Literal["executor", "__end__"]]:
 
-    data_summary = ""
+    data_summary_results = data_summary()
     planner_prompt = PLANNER_PROMPT[config.PLANNER_PROMPT_VERSION]
     current_date = config.now().strftime("%Y-%m-%d %H:%M")
 
-    system_text = planner_prompt.format(tools=tools_menu(LLM_TOOLS), fields=schema_fields(Plan), current_date=current_date, data_summary=data_summary)
+    system_text = planner_prompt.format(tools=tools_menu(LLM_TOOLS), fields=schema_fields(Plan), current_date=current_date, data_summary=data_summary_results)
     prompt = [SystemMessage(system_text), HumanMessage(state["query"])]
 
     result = planner_llm.invoke(prompt)

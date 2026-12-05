@@ -10,6 +10,7 @@ from agent import LLM_TOOLS
 from fakes import FakeModel
 from plan_execute import build_graph, planner
 from planning import Plan
+from tools import data_summary
 
 QUERY = "Що змінилося в автозапуску за тиждень?"
 
@@ -46,7 +47,7 @@ class TestPlanner:
         assert result.goto == END
 
     def test_planner_request(self):
-        # у запиті: питання користувача, «меню» інструментів і описи полів Plan
+        # у запиті: питання користувача, «меню» інструментів, описи полів Plan і зведення даних
         llm = FakeModel(Plan(goal="Мета", steps=["крок 1"]))
         planner({"query": QUERY, "plan": [], "past_steps": []}, planner_llm=llm)
         text = request_text(llm.request)
@@ -54,6 +55,7 @@ class TestPlanner:
         assert QUERY in text
         assert all(tool.name in text for tool in LLM_TOOLS)
         assert all(field.description in text for field in Plan.model_fields.values())
+        assert data_summary() in text
 
 
 # ============================== Граф ==============================

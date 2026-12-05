@@ -1,5 +1,6 @@
 """Тести інструментів: схеми параметрів, допоміжні функції та самі інструменти."""
 
+import json
 import typing
 from datetime import datetime, timedelta
 
@@ -23,6 +24,7 @@ from tools import (
     _snapshot_at,
     _summarize,
     compare_snapshots,
+    data_summary,
     get_inventory,
     get_resource_metrics,
 )
@@ -749,3 +751,66 @@ class TestToolErrors:
 def test_datetime_schema_without_format(schema: type, field: str):
     # format: date-time вимагає зсуву (RFC 3339) і суперечить опису «не вказуй часовий зсув»
     assert "format" not in schema.model_json_schema()["properties"][field]
+
+
+# ============================== Зведення даних для планувальника ==============================
+
+
+def write_case(tmp_path, metric_times: list[str], snapshot_times: list[str]) -> tuple:
+    """Файли метрик і знімків лише з часом записів: зведенню інше не потрібне."""
+    metrics_path = tmp_path / "metrics.json"
+    inventory_path = tmp_path / "inventory.json"
+    metrics_path.write_text(json.dumps({"samples": [{"timestamp": t} for t in metric_times]}), encoding="utf-8")
+    inventory_path.write_text(
+        json.dumps({"snapshots": [{"collected_at": t} for t in snapshot_times]}), encoding="utf-8"
+    )
+    return metrics_path, inventory_path
+
+
+class TestDataSummary:
+    def test_summary_case(self):
+        # справжні дані кейсу на FIXED_NOW = 2026-11-22 12:00
+        assert data_summary() == (
+            "Наявні дані:\n"
+            "- метрики cpu, ram, disk: замірів 39, дні: 2026-10-23, 2026-11-20, 2026-11-21;"
+            " останній замір: 2026-11-21 15:00\n"
+            "- знімки системи (hardware, os, drivers, software, startup, services): знімків 32,"
+            " з 2026-10-22 до 2026-11-22; останній знімок: 2026-11-22 03:00"
+        )
+
+    def test_summary_until_now(self, monkeypatch):
+        # записи після «зараз» не рахуються, як і в інструментах
+        monkeypatch.setattr(config, "FIXED_NOW", datetime(2026, 11, 20, 23, 59, tzinfo=config.timezone))
+        summary = data_summary()
+
+        assert "замірів 26, дні: 2026-10-23, 2026-11-20;" in summary
+        assert "знімків 30, з 2026-10-22 до 2026-11-20;" in summary
+
+    def test_summary_at_now(self, monkeypatch):
+        # замір рівно о «зараз» ще рахується: межа включна, як у _in_period
+        monkeypatch.setattr(config, "FIXED_NOW", datetime(2026, 11, 21, 15, 0, tzinfo=config.timezone))
+
+        assert "замірів 39," in data_summary()
+
+    def test_summary_empty(self, monkeypatch):
+        monkeypatch.setattr(config, "FIXED_NOW", datetime(2026, 10, 1, 0, 0, tzinfo=config.timezone))
+        summary = data_summary()
+
+        assert "- метрики cpu, ram, disk: замірів немає" in summary
+        assert "знімків немає" in summary
+
+    def test_summary_timezone(self, tmp_path):
+        # 23:30 UTC — це вже наступний день за Берліном: і день, і час — у поясі config
+        paths = write_case(tmp_path, ["2026-11-20T23:30:00+00:00"], ["2026-11-20T23:30:00+00:00"])
+        summary = data_summary(*paths)
+
+        assert "дні: 2026-11-21; останній замір: 2026-11-21 00:30" in summary
+        assert "з 2026-11-21 до 2026-11-21; останній знімок: 2026-11-21 00:30" in summary
+
+    def test_summary_order(self, tmp_path):
+        # записи у файлі не по порядку: перший і останній визначає час, а не позиція
+        times = ["2026-11-20T10:00:00+01:00", "2026-11-18T10:00:00+01:00", "2026-11-19T10:00:00+01:00"]
+        summary = data_summary(*write_case(tmp_path, times, times))
+
+        assert "дні: 2026-11-18, 2026-11-19, 2026-11-20; останній замір: 2026-11-20 10:00" in summary
+        assert "з 2026-11-18 до 2026-11-20; останній знімок: 2026-11-20 10:00" in summary
