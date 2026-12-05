@@ -57,6 +57,11 @@ RETURN_STALE_INVENTORY = True
 
 MAX_STEPS = 10
 AGENT_TIMEOUT_S = 180
+MAX_TOTAL_S = 120
+
+# скільки разів replanner може змінити план; далі код дозволяє лише continue або finish
+MAX_REPLANS = 2
+MAX_EXECUTED_STEPS = 5
 
 
 # ============================== Модель ==============================
@@ -71,3 +76,4 @@ LLM_COLD_START_TIMEOUT = 120
 
 PROMPT_VERSION = "4"
 PLANNER_PROMPT_VERSION = "1"
+REPLANNER_PROMPT_VERSION = "1"

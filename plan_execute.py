@@ -9,8 +9,8 @@ from langchain_core.messages import SystemMessage, HumanMessage
 
 import config
 from agent import _make_llm, LLM_TOOLS, prepare_agent, run_agent
-from planning import Plan
-from prompts import PLANNER_PROMPT, schema_fields, tools_menu
+from planning import Plan, ReplanDecision
+from prompts import PLANNER_PROMPT, REPLANNER_PROMPT, schema_fields, tools_menu
 from tools import data_summary
 
 
@@ -20,7 +20,17 @@ class PlanExecuteState(TypedDict):
     goal: str
     plan: list[str]
     past_steps: Annotated[list[dict], operator.add]
+    replans: int  # скільки разів replanner уже змінив план; межа — config.MAX_REPLANS
     response: dict | None
+
+
+def _format_past_steps(past_steps: list) -> str:
+    result = ""
+    for ps in past_steps:
+        result += f"Крок: {ps["step"]}\n"
+        result += f"Результат ({ps["result"]["status"]}): {ps["result"]["answer"]}\n"
+    
+    return result
 
 
 def planner(state: PlanExecuteState, planner_llm:Runnable) -> Command[Literal["executor", "__end__"]]:
@@ -48,9 +58,7 @@ def executor(state: PlanExecuteState, executor_graph: Runnable) -> dict:
     task += "Поточна задача: " + step + "\n"
     if state["past_steps"]:
         task += "Отримані результати попередніх кроків:\n"
-        for ps in state["past_steps"]:
-            task += f"Крок: {ps["step"]}\n"
-            task += f"Результат ({ps["result"]["status"]}): {ps["result"]["answer"]}\n"
+        task += _format_past_steps(state["past_steps"])
     else:
         task += "До цього кроки не виконувались\n"
 
@@ -59,19 +67,44 @@ def executor(state: PlanExecuteState, executor_graph: Runnable) -> dict:
     return {"past_steps": [{"step": step, "result": out["response"]}]}
 
 
-def replanner(state: PlanExecuteState) -> Command[Literal["executor", "__end__"]]:
-    rest_steps = state["plan"][1:]
-    if "wrong_step" in rest_steps:
-        rest_steps = [s for s in rest_steps if s != "wrong_step"] + ["right_step"]
-    if not rest_steps:
+def replanner(state: PlanExecuteState, replanner_llm: Runnable) -> Command[Literal["executor", "__end__"]]:
+
+    goal=state["goal"]
+    previous_results = _format_past_steps(state["past_steps"])
+    current_plan = "\n".join("- " + s for s in state["plan"][1:])
+    current_date = config.now().strftime("%Y-%m-%d %H:%M")
+    replanner_prompt = REPLANNER_PROMPT[config.REPLANNER_PROMPT_VERSION]
+
+    system_text = replanner_prompt.format(
+        tools=tools_menu(LLM_TOOLS), 
+        fields=schema_fields(ReplanDecision), 
+        previous_results=previous_results, 
+        current_plan=current_plan, 
+        current_date=current_date,
+        goal=goal,
+    )
+    prompt = [SystemMessage(system_text), HumanMessage(state["query"])]
+
+    out = replanner_llm.invoke(prompt)
+
+    if out.action == "finish":
         return Command(update={"plan": []}, goto=END)
-    return Command(update={"plan": rest_steps}, goto="executor")    
+
+    if out.action == "replan" and out.updated_steps and state["replans"] < config.MAX_REPLANS:
+        return Command(update={"plan": out.updated_steps, "replans": state["replans"]+1}, goto="executor")
+    else:
+        rest = state["plan"][1:]
+        if not rest:
+            return Command(update={"plan": []}, goto=END)
+        else:
+            return Command(update={"plan": rest}, goto="executor")
 
 
-def build_graph(planner_llm: Runnable, executor_graph: Runnable) -> Runnable:
+def build_graph(planner_llm: Runnable, executor_graph: Runnable, replanner_llm: Runnable) -> Runnable:
     """Граф planner → executor → replanner.
 
-    planner_llm — модель зі схемою Plan; executor_graph — ReAct-агент з ДЗ №1, що виконує один крок.
+    planner_llm — модель зі схемою Plan; executor_graph — ReAct-агент з ДЗ №1, що виконує один крок;
+    replanner_llm — модель зі схемою ReplanDecision.
     Ребер з planner і replanner немає: куди далі, кожен з них каже сам через Command.
     """
     builder = StateGraph(PlanExecuteState)
@@ -79,7 +112,7 @@ def build_graph(planner_llm: Runnable, executor_graph: Runnable) -> Runnable:
     # partial ховає анотацію Command від LangGraph, тож можливі переходи називаємо явно
     builder.add_node("planner", partial(planner, planner_llm=planner_llm), destinations=("executor", END))
     builder.add_node("executor", partial(executor, executor_graph=executor_graph))
-    builder.add_node("replanner", replanner)
+    builder.add_node("replanner", partial(replanner, replanner_llm=replanner_llm), destinations=("executor", END))
 
     builder.add_edge(START, "planner")
     builder.add_edge("executor", "replanner")
@@ -92,14 +125,19 @@ def main():
     executor_graph = prepare_agent()
     # план зі схемою і з міркуваннями: на gemma близько хвилини, тож тайм-аут з запасом
     planner_llm = _make_llm(config.LLM_COLD_START_TIMEOUT, config.LLM_REASONING).with_structured_output(Plan)
-    graph = build_graph(planner_llm, executor_graph)
+    # рішення після кроку — теж зі схемою і з міркуваннями, тож тайм-аут той самий
+    replanner_llm = _make_llm(config.LLM_COLD_START_TIMEOUT, config.LLM_REASONING).with_structured_output(
+        ReplanDecision
+    )
+    graph = build_graph(planner_llm, executor_graph, replanner_llm)
 
     query = "Що змінилося в автозапуску за тиждень?"
 
     initial_state = {
         "query": query,
         "plan": [],
-        "past_steps": []
+        "past_steps": [],
+        "replans": 0,
     }
     result = graph.invoke(initial_state)
     print(result)
