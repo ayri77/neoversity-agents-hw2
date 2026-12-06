@@ -55,13 +55,14 @@ def now() -> datetime:
 MAX_SNAPSHOT_AGE_HOURS = 24 * 3
 RETURN_STALE_INVENTORY = True
 
+# межі агента ДЗ №1 — на один крок плану
 MAX_STEPS = 10
 AGENT_TIMEOUT_S = 180
-MAX_TOTAL_S = 120
 
-# скільки разів replanner може змінити план; далі код дозволяє лише continue або finish
-MAX_REPLANS = 2
-MAX_EXECUTED_STEPS = 5
+# межі всього прогону Plan-and-Execute; ліміти кроків і часу replanner перевіряє ще до виклику моделі
+MAX_REPLANS = 2  # скільки разів replanner може змінити план; далі код дозволяє лише continue або finish
+MAX_EXECUTED_STEPS = 10  # 1 + 10 × 2 = 21 перехід графа, нижче recursion_limit LangGraph (25)
+MAX_TOTAL_S = 600  # сума часу виконавця на всіх кроках; час planner і replanner сюди не входить
 
 
 # ============================== Модель ==============================

@@ -1,4 +1,5 @@
 import operator
+import time
 from functools import partial
 from typing import Annotated, Literal, TypedDict
 
@@ -21,6 +22,7 @@ class PlanExecuteState(TypedDict):
     plan: list[str]
     past_steps: Annotated[list[dict], operator.add]
     replans: int  # скільки разів replanner уже змінив план; межа — config.MAX_REPLANS
+    stop_reason: str | None  # чому прогін зупинив ліміт: "step_limit" / "time_limit"; None — не зупиняв
     response: dict | None
 
 
@@ -62,12 +64,21 @@ def executor(state: PlanExecuteState, executor_graph: Runnable) -> dict:
     else:
         task += "До цього кроки не виконувались\n"
 
+    start = time.perf_counter()
     out = run_agent(executor_graph, task)
+    end = time.perf_counter()
+
+
     
-    return {"past_steps": [{"step": step, "result": out["response"]}]}
+    return {"past_steps": [{"step": step, "result": out["response"], "duration_s": end - start}]}
 
 
 def replanner(state: PlanExecuteState, replanner_llm: Runnable) -> Command[Literal["executor", "__end__"]]:
+
+    if sum(ps["duration_s"] for ps in state["past_steps"]) >= config.MAX_TOTAL_S:
+        return Command(update={"stop_reason": "time_limit"}, goto=END)
+    if len(state["past_steps"]) >= config.MAX_EXECUTED_STEPS:
+        return Command(update={"stop_reason": "step_limit"}, goto=END)
 
     goal=state["goal"]
     previous_results = _format_past_steps(state["past_steps"])
@@ -138,6 +149,7 @@ def main():
         "plan": [],
         "past_steps": [],
         "replans": 0,
+        "stop_reason": None,
     }
     result = graph.invoke(initial_state)
     print(result)
