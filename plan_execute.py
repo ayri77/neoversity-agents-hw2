@@ -11,8 +11,16 @@ from langchain_core.messages import SystemMessage, HumanMessage
 import config
 from agent import _make_llm, LLM_TOOLS, prepare_agent, run_agent
 from planning import Plan, ReplanDecision
-from prompts import PLANNER_PROMPT, REPLANNER_PROMPT, schema_fields, tools_menu
+from prompts import PLANNER_PROMPT, REPLANNER_PROMPT, RESPONDER_PROMPT, schema_fields, tools_menu
+from response import ModelAnswer, code_response
 from tools import data_summary
+
+# чому прогін зупинив ліміт — для запиту до responder; не плутати зі STOP_REASONS агента ДЗ №1 в response.py
+RUN_STOP_REASONS = {
+    "step_limit": "Прогін зупинено: вичерпано ліміт виконаних кроків плану.",
+    "time_limit": "Прогін зупинено: вичерпано бюджет часу виконавця.",
+}
+OFF_TOPIC_ANSWER = "Запит не стосується ноутбука, його обладнання, програм чи продуктивності, тож план не складено."
 
 
 class PlanExecuteState(TypedDict):
@@ -35,7 +43,7 @@ def _format_past_steps(past_steps: list) -> str:
     return result
 
 
-def planner(state: PlanExecuteState, planner_llm:Runnable) -> Command[Literal["executor", "__end__"]]:
+def planner(state: PlanExecuteState, planner_llm:Runnable) -> Command[Literal["executor", "responder"]]:
 
     data_summary_results = data_summary()
     planner_prompt = PLANNER_PROMPT[config.PLANNER_PROMPT_VERSION]
@@ -47,7 +55,7 @@ def planner(state: PlanExecuteState, planner_llm:Runnable) -> Command[Literal["e
     out = planner_llm.invoke(prompt)
 
     if not out.steps:
-        return Command(update={"plan": []}, goto=END)
+        return Command(update={"plan": []}, goto="responder")
     else:
         return Command(update={"goal": out.goal, "plan": out.steps}, goto="executor")
 
@@ -73,12 +81,12 @@ def executor(state: PlanExecuteState, executor_graph: Runnable) -> dict:
     return {"past_steps": [{"step": step, "result": out["response"], "duration_s": end - start}]}
 
 
-def replanner(state: PlanExecuteState, replanner_llm: Runnable) -> Command[Literal["executor", "__end__"]]:
+def replanner(state: PlanExecuteState, replanner_llm: Runnable) -> Command[Literal["executor", "responder"]]:
 
     if sum(ps["duration_s"] for ps in state["past_steps"]) >= config.MAX_TOTAL_S:
-        return Command(update={"stop_reason": "time_limit"}, goto=END)
+        return Command(update={"stop_reason": "time_limit", "plan": state["plan"][1:]}, goto="responder")
     if len(state["past_steps"]) >= config.MAX_EXECUTED_STEPS:
-        return Command(update={"stop_reason": "step_limit"}, goto=END)
+        return Command(update={"stop_reason": "step_limit", "plan": state["plan"][1:]}, goto="responder")
 
     goal=state["goal"]
     previous_results = _format_past_steps(state["past_steps"])
@@ -99,34 +107,75 @@ def replanner(state: PlanExecuteState, replanner_llm: Runnable) -> Command[Liter
     out = replanner_llm.invoke(prompt)
 
     if out.action == "finish":
-        return Command(update={"plan": []}, goto=END)
+        return Command(update={"plan": []}, goto="responder")
 
     if out.action == "replan" and out.updated_steps and state["replans"] < config.MAX_REPLANS:
         return Command(update={"plan": out.updated_steps, "replans": state["replans"]+1}, goto="executor")
     else:
         rest = state["plan"][1:]
         if not rest:
-            return Command(update={"plan": []}, goto=END)
+            return Command(update={"plan": []}, goto="responder")
         else:
             return Command(update={"plan": rest}, goto="executor")
 
 
-def build_graph(planner_llm: Runnable, executor_graph: Runnable, replanner_llm: Runnable) -> Runnable:
-    """Граф planner → executor → replanner.
+def _stop_info(state: PlanExecuteState) -> str:
+    """Чим закінчився прогін: штатно чи лімітом, і які кроки тоді лишилися невиконаними."""
+    if not state["stop_reason"]:
+        return "Прогін завершено штатно."
+    lines = [RUN_STOP_REASONS[state["stop_reason"]]]
+    if state["plan"]:
+        lines.append("Не виконано кроки:")
+        lines.extend("- " + step for step in state["plan"])
+    return "\n".join(lines)
+
+
+def responder(state: PlanExecuteState, responder_llm: Runnable) -> dict:
+    """Фінальна відповідь користувачеві на все питання, за всіма кроками разом.
+
+    Кроків не було (planner повернув порожній план) — відповідає код, без моделі, як у ДЗ №1.
+    Інакше модель підсумовує кроки за схемою ModelAnswer, а джерела всіх кроків і причину зупинки
+    додає код: їх модель не вигадує.
+    """
+    if not state["past_steps"]:
+        return {"response": code_response("unsupported", OFF_TOPIC_ANSWER, []) | {"stop_reason": None}}
+
+    system_text = RESPONDER_PROMPT[config.RESPONDER_PROMPT_VERSION].format(
+        goal=state["goal"],
+        previous_results=_format_past_steps(state["past_steps"]),
+        stop_info=_stop_info(state),
+        fields=schema_fields(ModelAnswer),
+        current_date=config.now().strftime("%Y-%m-%d %H:%M"),
+    )
+    answer = responder_llm.invoke([SystemMessage(system_text), HumanMessage(state["query"])])
+
+    sources = [source for step in state["past_steps"] for source in step["result"]["sources"]]
+    return {"response": answer.model_dump() | {"sources": sources, "stop_reason": state["stop_reason"]}}
+
+
+def build_graph(
+    planner_llm: Runnable, executor_graph: Runnable, replanner_llm: Runnable, responder_llm: Runnable
+) -> Runnable:
+    """Граф planner → executor → replanner → responder.
 
     planner_llm — модель зі схемою Plan; executor_graph — ReAct-агент з ДЗ №1, що виконує один крок;
-    replanner_llm — модель зі схемою ReplanDecision.
+    replanner_llm — модель зі схемою ReplanDecision; responder_llm — модель зі схемою ModelAnswer.
     Ребер з planner і replanner немає: куди далі, кожен з них каже сам через Command.
+    Усі шляхи до кінця проходять через responder: користувач завжди отримує відповідь.
     """
     builder = StateGraph(PlanExecuteState)
 
     # partial ховає анотацію Command від LangGraph, тож можливі переходи називаємо явно
-    builder.add_node("planner", partial(planner, planner_llm=planner_llm), destinations=("executor", END))
+    builder.add_node("planner", partial(planner, planner_llm=planner_llm), destinations=("executor", "responder"))
     builder.add_node("executor", partial(executor, executor_graph=executor_graph))
-    builder.add_node("replanner", partial(replanner, replanner_llm=replanner_llm), destinations=("executor", END))
+    builder.add_node(
+        "replanner", partial(replanner, replanner_llm=replanner_llm), destinations=("executor", "responder")
+    )
+    builder.add_node("responder", partial(responder, responder_llm=responder_llm))
 
     builder.add_edge(START, "planner")
     builder.add_edge("executor", "replanner")
+    builder.add_edge("responder", END)
 
     return builder.compile()
 
@@ -140,7 +189,11 @@ def main():
     replanner_llm = _make_llm(config.LLM_COLD_START_TIMEOUT, config.LLM_REASONING).with_structured_output(
         ReplanDecision
     )
-    graph = build_graph(planner_llm, executor_graph, replanner_llm)
+    # фінальна відповідь у формі ДЗ №1: та сама схема ModelAnswer
+    responder_llm = _make_llm(config.LLM_COLD_START_TIMEOUT, config.LLM_REASONING).with_structured_output(
+        ModelAnswer
+    )
+    graph = build_graph(planner_llm, executor_graph, replanner_llm, responder_llm)
 
     query = "Що змінилося в автозапуску за тиждень?"
 

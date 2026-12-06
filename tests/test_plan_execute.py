@@ -1,18 +1,17 @@
-"""Тести графа planner → executor → replanner на підроблених моделях.
+"""Тести графа planner → executor → replanner → responder на підроблених моделях.
 
 Тести вузлів написано до коду: вони описують, що вузол має робити, і зелені стануть разом з ним.
 Виконавець — справжній граф агента з ДЗ №1, підроблені лише моделі.
 """
 
 from langchain_core.messages import AIMessage
-from langgraph.graph import END
 from langgraph.types import Command
 
 import config
 from agent import LLM_TOOLS
 from agent import build_graph as build_agent_graph
 from fakes import FakeModel, SlowModel
-from plan_execute import build_graph, executor, planner, replanner
+from plan_execute import OFF_TOPIC_ANSWER, RUN_STOP_REASONS, build_graph, executor, planner, replanner, responder
 from planning import Plan, ReplanDecision
 from response import ModelAnswer
 from tools import data_summary
@@ -38,15 +37,27 @@ def decision(action: str, steps: list[str] | None = None) -> ReplanDecision:
     return ReplanDecision(reasoning="Міркування", action=action, updated_steps=steps)
 
 
-def step_entry(step: str, answer: str, status: str = "answered", duration_s: float = 1.0) -> dict:
+def step_entry(
+    step: str, answer: str, status: str = "answered", duration_s: float = 1.0, sources: list | None = None
+) -> dict:
     """Запис у past_steps у тій формі, яку пише executor: крок, response агента з ДЗ №1 і час кроку."""
-    result = {"status": status, "answer": answer, "confidence": 0.9, "clarification_question": None, "sources": []}
+    result = {
+        "status": status,
+        "answer": answer,
+        "confidence": 0.9,
+        "clarification_question": None,
+        "sources": sources or [],
+    }
     return {"step": step, "result": result, "duration_s": duration_s}
+
+
+# фінальна відповідь, яку повертає підроблена модель responder
+FINAL = ModelAnswer(status="answered", answer="Підсумок", confidence=0.8)
 
 
 def run(plan: Plan, decisions: list[ReplanDecision], *answers: str) -> dict:
     executor_graph, _ = fake_executor(*answers)
-    graph = build_graph(FakeModel(plan), executor_graph, FakeModel(*decisions))
+    graph = build_graph(FakeModel(plan), executor_graph, FakeModel(*decisions), FakeModel(FINAL))
     return graph.invoke({"query": QUERY, "plan": [], "past_steps": [], "replans": 0, "stop_reason": None})
 
 
@@ -67,7 +78,7 @@ class TestPlanner:
         llm = FakeModel(Plan(goal="Мета", steps=[]))
         result = planner({"query": QUERY, "plan": [], "past_steps": []}, planner_llm=llm)
 
-        assert result.goto == END
+        assert result.goto == "responder"
 
     def test_planner_request(self):
         # у запиті: питання користувача, «меню» інструментів, описи полів Plan і зведення даних
@@ -141,17 +152,17 @@ class TestReplanner:
         assert result.update["plan"] == ["крок 2"]
 
     def test_replanner_continue_last(self):
-        # continue після останнього кроку: кроків не лишилося, отже кінець
+        # continue після останнього кроку: кроків не лишилося, отже фінальна відповідь
         state = AFTER_STEP_1 | {"plan": ["крок 1"]}
         result = replanner(state, replanner_llm=FakeModel(decision("continue")))
 
-        assert result.goto == END
+        assert result.goto == "responder"
 
     def test_replanner_finish(self):
-        # finish завершує, навіть якщо кроки ще лишилися
+        # finish веде до фінальної відповіді, навіть якщо кроки ще лишилися
         result = replanner(AFTER_STEP_1, replanner_llm=FakeModel(decision("finish")))
 
-        assert result.goto == END
+        assert result.goto == "responder"
 
     def test_replanner_replan(self):
         # новий план замінює решту кроків, лічильник змін плану +1
@@ -201,21 +212,24 @@ class TestReplanner:
 
 class TestReplannerLimits:
     def test_step_limit(self):
-        # виконано MAX_EXECUTED_STEPS кроків — кінець без виклику моделі, причина записана
+        # виконано MAX_EXECUTED_STEPS кроків — до відповіді без виклику моделі; причина записана,
+        # а в плані лишаються тільки невиконані кроки: їх назве responder
         past_steps = [step_entry(f"крок {i}", "відповідь") for i in range(config.MAX_EXECUTED_STEPS)]
         state = AFTER_STEP_1 | {"past_steps": past_steps}
         result = replanner(state, replanner_llm=FakeModel())
 
-        assert result.goto == END
+        assert result.goto == "responder"
         assert result.update["stop_reason"] == "step_limit"
+        assert result.update["plan"] == ["крок 2"]
 
     def test_time_limit(self):
         # один крок вичерпав увесь бюджет часу
         state = AFTER_STEP_1 | {"past_steps": [step_entry("крок 1", "відповідь 1", duration_s=config.MAX_TOTAL_S)]}
         result = replanner(state, replanner_llm=FakeModel())
 
-        assert result.goto == END
+        assert result.goto == "responder"
         assert result.update["stop_reason"] == "time_limit"
+        assert result.update["plan"] == ["крок 2"]
 
     def test_time_sum(self):
         # бюджет — сума всіх кроків: кожен окремо в межах, разом — ні
@@ -224,7 +238,7 @@ class TestReplannerLimits:
         state = AFTER_STEP_1 | {"past_steps": past_steps}
         result = replanner(state, replanner_llm=FakeModel())
 
-        assert result.goto == END
+        assert result.goto == "responder"
         assert result.update["stop_reason"] == "time_limit"
 
     def test_below_limits(self):
@@ -239,6 +253,68 @@ class TestReplannerLimits:
         assert result.update.get("stop_reason") is None
 
 
+# ============================== responder ==============================
+
+SOURCE_1 = {"tool": "compare_snapshots", "args": {}, "result": "додано OneDrive"}
+SOURCE_2 = {"tool": "get_inventory", "args": {}, "result": "знімків немає"}
+
+# стан наприкінці: обидва кроки виконано, план порожній
+DONE = {
+    "query": QUERY,
+    "goal": "Мета",
+    "plan": [],
+    "past_steps": [
+        step_entry("крок 1", "відповідь 1", sources=[SOURCE_1]),
+        step_entry("крок 2", "Даних за цей день немає.", "no_data", sources=[SOURCE_2]),
+    ],
+    "replans": 0,
+    "stop_reason": None,
+}
+
+
+class TestResponder:
+    def test_responder_answer(self):
+        # відповідь моделі за схемою ModelAnswer; джерела всіх кроків по порядку додає код
+        response = responder(DONE, responder_llm=FakeModel(FINAL))["response"]
+
+        assert response["status"] == "answered"
+        assert response["answer"] == "Підсумок"
+        assert response["sources"] == [SOURCE_1, SOURCE_2]
+        assert response["stop_reason"] is None
+
+    def test_responder_request(self):
+        # модель бачить питання, мету, усі кроки зі статусами й відповідями та описи полів ModelAnswer
+        llm = FakeModel(FINAL)
+        responder(DONE, responder_llm=llm)
+        text = request_text(llm.request)
+
+        assert QUERY in text
+        assert "Мета" in text
+        assert "крок 1" in text and "відповідь 1" in text
+        assert "no_data" in text and "Даних за цей день немає." in text
+        assert all(field.description in text for field in ModelAnswer.model_fields.values())
+
+    def test_responder_stopped(self):
+        # прогін зупинив ліміт: модель знає причину й невиконані кроки, причина є і у відповіді
+        state = DONE | {"stop_reason": "time_limit", "plan": ["крок 3"]}
+        llm = FakeModel(FINAL)
+        response = responder(state, responder_llm=llm)["response"]
+        text = request_text(llm.request)
+
+        assert RUN_STOP_REASONS["time_limit"] in text
+        assert "крок 3" in text
+        assert response["stop_reason"] == "time_limit"
+
+    def test_responder_off_topic(self):
+        # кроків не було — запит поза темою: відповідає код, модель не викликається
+        state = DONE | {"past_steps": []}
+        response = responder(state, responder_llm=FakeModel())["response"]
+
+        assert response["status"] == "unsupported"
+        assert response["answer"] == OFF_TOPIC_ANSWER
+        assert response["sources"] == []
+
+
 # ============================== Граф ==============================
 
 
@@ -251,6 +327,7 @@ def test_graph_runs_plan():
     assert result["plan"] == []
     assert result["goal"] == "Мета"
     assert result["stop_reason"] is None
+    assert result["response"]["answer"] == "Підсумок"
 
 
 def test_graph_replan():
@@ -279,25 +356,28 @@ def test_graph_step_limit(monkeypatch):
 
     assert [s["step"] for s in result["past_steps"]] == ["крок 1"]
     assert result["stop_reason"] == "step_limit"
+    assert result["response"]["stop_reason"] == "step_limit"
 
 
 def test_graph_empty_plan():
-    # порожній план не доходить до executor
+    # порожній план не доходить до executor, але відповідь користувач отримує
     result = run(Plan(goal="Мета", steps=[]), [])
 
     assert result["past_steps"] == []
+    assert result["response"]["status"] == "unsupported"
 
 
 def test_graph_edges():
     # пунктирні переходи Command теж мають бути на схемі: без анотації їх не видно
-    graph = build_graph(FakeModel(), fake_executor()[0], FakeModel()).get_graph()
+    graph = build_graph(FakeModel(), fake_executor()[0], FakeModel(), FakeModel()).get_graph()
     edges = {(edge.source, edge.target) for edge in graph.edges}
 
     assert edges == {
         ("__start__", "planner"),
         ("planner", "executor"),
-        ("planner", "__end__"),
+        ("planner", "responder"),
         ("executor", "replanner"),
         ("replanner", "executor"),
-        ("replanner", "__end__"),
+        ("replanner", "responder"),
+        ("responder", "__end__"),
     }
