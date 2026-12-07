@@ -1,12 +1,16 @@
-import operator
 import time
 from functools import partial
 from typing import Annotated, Literal, TypedDict
+
+import sqlite3
+import sys
 
 from langchain_core.runnables import Runnable
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command
 from langchain_core.messages import SystemMessage, HumanMessage
+from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.checkpoint.base import BaseCheckpointSaver
 
 import config
 from agent import _make_llm, LLM_TOOLS, prepare_agent, run_agent
@@ -23,12 +27,16 @@ RUN_STOP_REASONS = {
 OFF_TOPIC_ANSWER = "Запит не стосується ноутбука, його обладнання, програм чи продуктивності, тож план не складено."
 
 
+def add_or_reset(old: list, new: list | None) -> list:
+    return [] if new is None else old + new
+
+
 class PlanExecuteState(TypedDict):
     """State of the plan execution."""
     query: str
     goal: str
     plan: list[str]
-    past_steps: Annotated[list[dict], operator.add]
+    past_steps: Annotated[list[dict], add_or_reset]
     replans: int  # скільки разів replanner уже змінив план; межа — config.MAX_REPLANS
     stop_reason: str | None  # чому прогін зупинив ліміт: "step_limit" / "time_limit"; None — не зупиняв
     response: dict | None
@@ -154,7 +162,7 @@ def responder(state: PlanExecuteState, responder_llm: Runnable) -> dict:
 
 
 def build_graph(
-    planner_llm: Runnable, executor_graph: Runnable, replanner_llm: Runnable, responder_llm: Runnable
+    planner_llm: Runnable, executor_graph: Runnable, replanner_llm: Runnable, responder_llm: Runnable, checkpointer: BaseCheckpointSaver | None = None,
 ) -> Runnable:
     """Граф planner → executor → replanner → responder.
 
@@ -177,7 +185,16 @@ def build_graph(
     builder.add_edge("executor", "replanner")
     builder.add_edge("responder", END)
 
-    return builder.compile()
+    return builder.compile(checkpointer=checkpointer)
+
+def new_question(query: str) -> dict:
+    return {
+        "query": query,
+        "plan": [],
+        "past_steps": None,
+        "replans": 0,
+        "stop_reason": None,
+    }
 
 
 def main():
@@ -193,18 +210,18 @@ def main():
     responder_llm = _make_llm(config.LLM_COLD_START_TIMEOUT, config.LLM_REASONING).with_structured_output(
         ModelAnswer
     )
-    graph = build_graph(planner_llm, executor_graph, replanner_llm, responder_llm)
 
-    query = "Що змінилося в автозапуску за тиждень?"
+    conn = sqlite3.connect(config.SQL_AGENT_STATE, check_same_thread=False)
+    checkpointer = SqliteSaver(conn)
 
-    initial_state = {
-        "query": query,
-        "plan": [],
-        "past_steps": [],
-        "replans": 0,
-        "stop_reason": None,
-    }
-    result = graph.invoke(initial_state)
+    graph = build_graph(planner_llm, executor_graph, replanner_llm, responder_llm, conn)
+
+    thread_id = sys.argv[1]
+    run_config = {"configurable": {"thread_id": thread_id}}
+
+    initial_state = new_question("Що змінилося в автозапуску за тиждень?")
+
+    result = graph.invoke(initial_state, run_config)
     print(result)
 
 if __name__ == "__main__":

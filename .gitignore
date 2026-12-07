@@ -4,3 +4,5 @@ __pycache__/
 .env
 data/real/
 runs/
+
+agent_state.db*

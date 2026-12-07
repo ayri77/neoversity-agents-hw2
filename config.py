@@ -79,3 +79,8 @@ PROMPT_VERSION = "4"
 PLANNER_PROMPT_VERSION = "1"
 REPLANNER_PROMPT_VERSION = "1"
 RESPONDER_PROMPT_VERSION = "1"
+
+
+# ============================ Checkpoints ===========================
+
+SQL_AGENT_STATE = PROJECT_DIR / "agent_state.db"
