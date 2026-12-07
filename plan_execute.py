@@ -197,6 +197,27 @@ def new_question(query: str) -> dict:
     }
 
 
+def _print_state(values: dict, next_nodes: tuple) -> None:
+    if not values:
+        print("По даному thread немає даних")
+        return
+    
+    print("="*15)
+    print(f"query = {values['query']}")
+    print("="*5," steps ","="*5)
+    for n,ps in enumerate(values["past_steps"], start=1):
+        print(f"{n}. step = {ps['step']}; status = {ps['result']['status']} ({ps['duration_s']:.1f})")
+        for src in ps["result"]["sources"]:
+            print(f"\t{src['tool']} ({src['args']})")
+    response = values.get("response")
+    if next_nodes:
+        print(f"next step: {next_nodes}")
+    if response is not None:
+        if response["stop_reason"]:
+            print(f"stopped = {response['stop_reason']}")
+        print(f"response = {response['answer']}")
+
+
 def main():
     # агент-виконавець з ДЗ №1: prepare_agent заодно прогріває модель окремим запитом
     executor_graph = prepare_agent()
@@ -214,15 +235,25 @@ def main():
     conn = sqlite3.connect(config.SQL_AGENT_STATE, check_same_thread=False)
     checkpointer = SqliteSaver(conn)
 
-    graph = build_graph(planner_llm, executor_graph, replanner_llm, responder_llm, conn)
+    graph = build_graph(planner_llm, executor_graph, replanner_llm, responder_llm, checkpointer)
 
     thread_id = sys.argv[1]
     run_config = {"configurable": {"thread_id": thread_id}}
+    arg2 = sys.argv[2]
+    if arg2 == "--resume":
+        snapshot = graph.get_state(run_config)
+        if not snapshot.next:
+            print("Продовжувати нічого: прогін завершено або потоку немає")
+        else:
+            graph.invoke(None, run_config)
+    elif arg2 == "--show":
+        ...
+    else:
+        initial_state = new_question(arg2)
+        graph.invoke(initial_state, run_config)
 
-    initial_state = new_question("Що змінилося в автозапуску за тиждень?")
-
-    result = graph.invoke(initial_state, run_config)
-    print(result)
+    snapshot = graph.get_state(run_config)
+    _print_state(snapshot.values, snapshot.next)
 
 if __name__ == "__main__":
     main()
