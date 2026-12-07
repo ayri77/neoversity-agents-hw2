@@ -67,7 +67,7 @@ def run(plan: Plan, decisions: list[ReplanDecision], *answers: str) -> dict:
 class TestPlanner:
     def test_planner_plan(self):
         llm = FakeModel(Plan(goal="Мета", steps=["крок 1", "крок 2"]))
-        result = planner({"query": QUERY, "plan": [], "past_steps": []}, planner_llm=llm)
+        result = planner({"query": QUERY, "plan": [], "past_steps": [], "history": []}, planner_llm=llm)
 
         assert isinstance(result, Command)
         assert result.goto == "executor"
@@ -76,14 +76,14 @@ class TestPlanner:
 
     def test_planner_empty(self):
         llm = FakeModel(Plan(goal="Мета", steps=[]))
-        result = planner({"query": QUERY, "plan": [], "past_steps": []}, planner_llm=llm)
+        result = planner({"query": QUERY, "plan": [], "past_steps": [], "history": []}, planner_llm=llm)
 
         assert result.goto == "responder"
 
     def test_planner_request(self):
         # у запиті: питання користувача, «меню» інструментів, описи полів Plan і зведення даних
         llm = FakeModel(Plan(goal="Мета", steps=["крок 1"]))
-        planner({"query": QUERY, "plan": [], "past_steps": []}, planner_llm=llm)
+        planner({"query": QUERY, "plan": [], "past_steps": [], "history": []}, planner_llm=llm)
         text = request_text(llm.request)
 
         assert QUERY in text

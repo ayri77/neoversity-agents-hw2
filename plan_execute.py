@@ -1,3 +1,4 @@
+import operator
 import time
 from functools import partial
 from typing import Annotated, Literal, TypedDict
@@ -8,7 +9,7 @@ import sys
 from langchain_core.runnables import Runnable
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command
-from langchain_core.messages import SystemMessage, HumanMessage
+from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
@@ -40,6 +41,7 @@ class PlanExecuteState(TypedDict):
     replans: int  # скільки разів replanner уже змінив план; межа — config.MAX_REPLANS
     stop_reason: str | None  # чому прогін зупинив ліміт: "step_limit" / "time_limit"; None — не зупиняв
     response: dict | None
+    history: Annotated[list[dict], operator.add]
 
 
 def _format_past_steps(past_steps: list) -> str:
@@ -58,7 +60,12 @@ def planner(state: PlanExecuteState, planner_llm:Runnable) -> Command[Literal["e
     current_date = config.now().strftime("%Y-%m-%d %H:%M")
 
     system_text = planner_prompt.format(tools=tools_menu(LLM_TOOLS), fields=schema_fields(Plan), current_date=current_date, data_summary=data_summary_results)
-    prompt = [SystemMessage(system_text), HumanMessage(state["query"])]
+    prompt = [SystemMessage(system_text)]
+    for h in state["history"][-config.HISTORY_TURNS:]:
+        prompt.append(HumanMessage(h["query"]))
+        prompt.append(AIMessage(h["answer"]))
+    
+    prompt.append(HumanMessage(state["query"]))
 
     out = planner_llm.invoke(prompt)
 
@@ -146,7 +153,10 @@ def responder(state: PlanExecuteState, responder_llm: Runnable) -> dict:
     додає код: їх модель не вигадує.
     """
     if not state["past_steps"]:
-        return {"response": code_response("unsupported", OFF_TOPIC_ANSWER, []) | {"stop_reason": None}}
+        return {
+            "response": code_response("unsupported", OFF_TOPIC_ANSWER, []) | {"stop_reason": None},
+            "history": [{"query": state["query"], "answer": OFF_TOPIC_ANSWER}],
+        }
 
     system_text = RESPONDER_PROMPT[config.RESPONDER_PROMPT_VERSION].format(
         goal=state["goal"],
@@ -158,7 +168,10 @@ def responder(state: PlanExecuteState, responder_llm: Runnable) -> dict:
     answer = responder_llm.invoke([SystemMessage(system_text), HumanMessage(state["query"])])
 
     sources = [source for step in state["past_steps"] for source in step["result"]["sources"]]
-    return {"response": answer.model_dump() | {"sources": sources, "stop_reason": state["stop_reason"]}}
+    return {
+        "response": answer.model_dump() | {"sources": sources, "stop_reason": state["stop_reason"]},
+        "history": [{"query": state["query"], "answer": answer.answer}],
+    }
 
 
 def build_graph(

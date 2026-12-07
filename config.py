@@ -84,3 +84,4 @@ RESPONDER_PROMPT_VERSION = "1"
 # ============================ Checkpoints ===========================
 
 SQL_AGENT_STATE = PROJECT_DIR / "agent_state.db"
+HISTORY_TURNS = 3
