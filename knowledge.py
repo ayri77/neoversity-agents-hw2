@@ -1,9 +1,8 @@
 """База знань агента: документи з data/knowledge, чанкінг, індекс у ChromaDB і пошук.
 
-ШАБЛОН: сигнатури й описи готові, тіла функцій пише автор. Специфікація — tests/test_knowledge.py.
+Специфікація — tests/test_knowledge.py.
 """
 
-from importlib import metadata
 import re
 from pathlib import Path
 
@@ -32,7 +31,7 @@ def chunk_document(title: str, text: str, max_words: int, overlap_words: int = 0
     def _next_p(t: str, s: int) -> int:
         r = t.find("\n\n", s)
         return len(t) if r == -1 else r
-    
+
     SENTENCE_END = re.compile(r"[.!?]\s")   # [.!?] — один із трьох знаків; \s — пробіл або перенос рядка
 
     def _next_s(t: str, s: int) -> int:
@@ -41,7 +40,7 @@ def chunk_document(title: str, text: str, max_words: int, overlap_words: int = 0
 
     def _next_w(t: str, s: int) -> int:
         r = t.find(" ", s)
-        return len(t) if r == -1 else r   
+        return len(t) if r == -1 else r
 
     def _grow(start: int, end: int, next_end, limit: int) -> int:
         """Розширює кусок text[start:end] наступними одиницями, поки влазить у max_words.
@@ -54,17 +53,17 @@ def chunk_document(title: str, text: str, max_words: int, overlap_words: int = 0
             if len(text[start:candidate].split()) > max_words:
                 break                       # не влазить — кусок закінчується на end
             end = candidate                 # влазить — беремо
-        return end             
+        return end
 
     if overlap_words >= max_words:
         raise ValueError("Перекриття не може бути більше ніж максимальний розмір чанку")
-    
+
     chunk_title = f"{title}\n\n"
     if len(text.split()) <= max_words:
         return [chunk_title + text]
-    
+
     chunks = []
-    start = 0    
+    start = 0
     n = len(text)
     while start < n:
         p_end = _next_p(text, start)                         # кінець поточного абзацу
@@ -76,7 +75,7 @@ def chunk_document(title: str, text: str, max_words: int, overlap_words: int = 0
                 end = _grow(start, s_end, _next_s, p_end)
             else:                                            # речення не влазить — клеїмо слова
                 end = _grow(start, _next_w(text, start), _next_w, s_end)
-                
+
         piece = text[start:end].strip()
         if overlap_words and chunks:          # перевірка overlap_words обов'язкова: [-0:] повернув би ВЕСЬ список
             piece = " ".join(prev_words[-overlap_words:]) + "\n\n" + piece
@@ -85,7 +84,7 @@ def chunk_document(title: str, text: str, max_words: int, overlap_words: int = 0
         start = end
         while start < n and text[start].isspace():   # пропускаємо будь-який розділювач: пробіл, \n\n
             start += 1
-      
+
     return chunks
 
 
@@ -93,8 +92,11 @@ def chunk_document(title: str, text: str, max_words: int, overlap_words: int = 0
 
 
 def load_documents(folder: Path = config.KNOWLEDGE_DIR) -> list[dict]:
-    """Усі *.md з теки за назвою файлу: {"source": назва без .md, "title": перший рядок без "# ", "text": решта}."""
-    
+    """Усі *.md з теки за назвою файлу.
+
+    Документ — {"source": назва без .md, "title": перший рядок без "# ", "text": решта}.
+    """
+
     documents = []
     for file in sorted(folder.glob("*.md")):
         content = file.read_text(encoding="utf-8")
@@ -136,10 +138,14 @@ def index_documents(
         collection.upsert(
             ids=[f"{source}#{n}" for n in range(chunks_count)],
             documents=chunks,
-            metadatas=[{"source": source, "title": title, "chunk": n, "chunks": chunks_count} for n in range(chunks_count)],
+            metadatas=[
+                {"source": source, "title": title, "chunk": n, "chunks": chunks_count}
+                for n in range(chunks_count)
+            ],
         )
-    
+
     return total_chunks
+
 
 def get_collection():
     """Колекція бази знань на диску (config.CHROMA_PATH) з ембедингами config.EMBEDDING_MODEL через Ollama.
@@ -158,7 +164,6 @@ def get_collection():
     return collection
 
 
-
 # ============================== Пошук ==============================
 
 
@@ -169,37 +174,41 @@ def search(collection, query: str, k: int = config.KNOWLEDGE_TOP_K) -> list[dict
     """
     if collection.count() == 0:
         return []
-    
+
     found = collection.query(
-        query_texts = [query],
+        query_texts=[query],
         n_results=min(k, collection.count()),
     )
     result = []
 
     for text, meta, distance in zip(found["documents"][0], found["metadatas"][0], found["distances"][0]):
-        result.append({"source": meta["source"], "title": meta["title"], "text": text, "distance": round(distance,3)})
+        result.append(
+            {"source": meta["source"], "title": meta["title"], "text": text, "distance": round(distance, 3)}
+        )
 
-    return result    
+    return result
 
 
 class KnowledgeInput(BaseModel):
     """Параметри пошуку в базі знань"""
 
-    query: str = Field(description="Текст запроса словами, как бы ты его сформировал эксперту.")
+    query: str = Field(description="Текст запиту своїми словами — так, як ти сформулював би його експертові.")
 
 
 @tool(args_schema=KnowledgeInput)
 def search_knowledge(query: str) -> dict:
-    """Выполняет поиск по внутренней базе знаний.
-    Поиск вызываешь, когда нужно посмотреть советы и правила по настройке автозапуска, оптимизации использовани RAM, CPU, диска;
-    установке и обслуживанию драйевров и служб. Здесь можно найти информацию: как использовать данные об оборудовании и нагрузке - для
-    формирования рекомендаций и советов, оказывать помощь пользователю. База знаний НЕ содержит никаких данных о конкретном оборудовании и
-    его показателей. Необходимые данные с показателями ты можешь получить с помощью: get_inventory и get_resource_metrics.
-    Для сравнения и анализа показателей используй: compare_snapshots.
+    """Пошук у внутрішній базі знань.
 
-    Данные возвращаются в виде: query - results.
+    Викликай, коли потрібні поради й правила: налаштування автозапуску; оптимізація використання
+    RAM, CPU і диска; встановлення й обслуговування драйверів і служб. Тут також є пояснення, як
+    використовувати дані про обладнання й навантаження, щоб формувати рекомендації й допомагати
+    користувачеві.
 
-    """  
+    База знань НЕ містить жодних даних про конкретне обладнання та його показники. Потрібні
+    показники отримуй через get_inventory і get_resource_metrics; для порівняння й аналізу
+    показників використовуй compare_snapshots.
+
+    Повертає {"query": запит, "results": знайдені фрагменти}.
+    """
     collection = get_collection()
     return {"query": query, "results": search(collection, query)}
-    
