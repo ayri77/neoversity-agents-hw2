@@ -2,6 +2,7 @@
 
 import json
 import typing
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 
 import pytest
@@ -22,6 +23,7 @@ from tools import (
     _last_metrics_at,
     _load_inventory,
     _matches,
+    _save_action,
     _snapshot_at,
     _summarize,
     compare_snapshots,
@@ -893,6 +895,16 @@ class TestDisableStartup:
         assert names == ["Steam", "Docker Desktop"]
         assert not startup()["Steam"]["enabled"] and not startup()["Docker Desktop"]["enabled"]
 
+    def test_parallel_saves_kept(self, actions_file):
+        # ToolNode виконує виклики з одного повідомлення паралельно: одночасні записи не губляться
+        records = [{"action": "disable_startup", "name": f"item{i}", "reason": REASON, "at": config.now().isoformat()}
+                   for i in range(40)]
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(lambda r: _save_action(actions_file, r), records))
+
+        saved = json.loads(actions_file.read_text(encoding="utf-8"))["actions"]
+        assert sorted(a["name"] for a in saved) == sorted(r["name"] for r in records)
+
     def test_already_disabled(self, actions_file):
         disable("Steam")
         result = disable("Steam")
@@ -909,6 +921,25 @@ class TestDisableStartup:
         # що в автозапуску є — щоб модель могла виправити назву
         assert set(result["available"]) == set(startup())
         assert not actions_file.exists()
+
+    @pytest.mark.parametrize("name", ["SecurityHealth", "securityhealth"])
+    def test_protected(self, actions_file, name):
+        # захищений елемент не вимикається, хоч би як написали назву; дія не записується
+        result = disable(name)
+
+        assert result["status"] == "protected"
+        assert result["name"] == "SecurityHealth"
+        assert result["messages"]
+        assert not actions_file.exists()
+        assert startup()["SecurityHealth"]["enabled"] is True
+
+    def test_protected_from_config(self, actions_file, monkeypatch):
+        # список береться з config: що туди додали, те й захищене
+        monkeypatch.setattr(config, "PROTECTED_STARTUP_ITEMS", ("SecurityHealth", "OneDrive"))
+
+        assert disable("OneDrive")["status"] == "protected"
+        assert disable("Steam")["status"] == "disabled"
+        assert [a["name"] for a in json.loads(actions_file.read_text(encoding="utf-8"))["actions"]] == ["Steam"]
 
     def test_compare_shows_change(self):
         # порівняння з моментом після дії показує зміну пари before/after

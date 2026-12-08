@@ -7,6 +7,7 @@
 
 import copy
 import json
+import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, get_args
@@ -439,10 +440,16 @@ def _load_actions(path: Path) -> list[dict]:
         return json.load(f)["actions"]
 
 
+# ToolNode виконує кілька викликів з одного повідомлення паралельно, у потоках: без блокування дві дії
+# одночасно прочитали б той самий файл, і запис другої затер би першу
+_ACTIONS_LOCK = threading.Lock()
+
+
 def _save_action(path: Path, action: dict) -> None:
     """Дописати дію у файл оверлею; попередні дії не змінюються."""
-    actions = _load_actions(path) + [action]
-    path.write_text(json.dumps({"actions": actions}, ensure_ascii=False, indent=2), encoding="utf-8")
+    with _ACTIONS_LOCK:
+        actions = _load_actions(path) + [action]
+        path.write_text(json.dumps({"actions": actions}, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def _apply_actions(snapshot: dict | None, actions: list[dict], moment: datetime) -> dict | None:
@@ -486,8 +493,9 @@ def disable_startup_item(name: str, reason: str) -> dict:
     погодився на це. Назву бери з get_inventory, секція startup.
 
     Повертає status: disabled — вимкнено; already_disabled — елемент уже вимкнений, нічого
-    не змінено; not_found — такого елемента в автозапуску немає, нічого не змінено, а поле
-    available перелічує, що в автозапуску є.
+    не змінено; protected — елемент захищений (наприклад, значок безпеки Windows) і не вимикається
+    ніколи, нічого не змінено; not_found — такого елемента в автозапуску немає, нічого не змінено,
+    а поле available перелічує, що в автозапуску є.
     """
     now = config.now()
     snapshot = _apply_actions(
@@ -505,6 +513,12 @@ def disable_startup_item(name: str, reason: str) -> dict:
         return result
 
     result["name"] = found["name"]
+    # захищений список перевіряється тут, у самій дії: однаково для назви від моделі й від людини (edit)
+    if found["name"].casefold() in {name.casefold() for name in config.PROTECTED_STARTUP_ITEMS}:
+        result["status"] = "protected"
+        result["messages"].append("Елемент захищений і не вимикається: нічого не змінено")
+        return result
+
     if not found["enabled"]:
         result["status"] = "already_disabled"
         result["messages"].append("Елемент уже вимкнений: нічого не змінено")

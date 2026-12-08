@@ -57,6 +57,10 @@ def now() -> datetime:
 MAX_SNAPSHOT_AGE_HOURS = 24 * 3
 RETURN_STALE_INVENTORY = True
 
+# елементи автозапуску, які disable_startup_item не вимикає ніколи — хоч би хто просив: модель чи людина
+# через edit. Правило в коді, а не в промпті: модель не може його обійти. Чому саме ці — data/knowledge/02
+PROTECTED_STARTUP_ITEMS = ("SecurityHealth",)
+
 # межі агента ДЗ №1 — на один крок плану
 MAX_STEPS = 10
 AGENT_TIMEOUT_S = 180
