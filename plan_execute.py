@@ -210,7 +210,7 @@ def new_question(query: str) -> dict:
     }
 
 
-def _print_state(values: dict, next_nodes: tuple) -> None:
+def _print_state(values: dict, next_nodes: tuple, interrupts=()) -> None:
     if not values:
         print("По даному thread немає даних")
         return
@@ -225,10 +225,25 @@ def _print_state(values: dict, next_nodes: tuple) -> None:
     response = values.get("response")
     if next_nodes:
         print(f"next step: {next_nodes}")
+    for i in interrupts:
+        print(f"Виклик інструмента {i.value['tool']}({i.value['args']})")
+        print("--approve | --reject [коментар] | --edit <назва>")
     if response is not None:
         if response["stop_reason"]:
             print(f"stopped = {response['stop_reason']}")
         print(f"response = {response['answer']}")
+
+def parse_decision(args: list[str]|None) -> dict|None:
+    if not args:
+        return None
+    if args[0] == "--approve":
+        return {"action": "approve"}
+    elif args[0] == "--reject":
+        return {"action": "reject", "comment": " ".join(args[1:])}
+    elif args[0] == "--edit" and len(args) > 1:
+        return {"action": "edit", "args": {"name": " ".join(args[1:])}}
+    else:
+        return None
 
 
 def main():
@@ -253,7 +268,15 @@ def main():
     thread_id = sys.argv[1]
     run_config = {"configurable": {"thread_id": thread_id}}
     arg2 = sys.argv[2]
-    if arg2 == "--resume":
+    decision = parse_decision(sys.argv[2:])
+    if decision is not None:
+        # відповідь людини на паузу в review: interrupt() поверне decision
+        snapshot = graph.get_state(run_config)
+        if not snapshot.interrupts:
+            print("Підтверджувати нічого: граф не чекає рішення")
+        else:
+            graph.invoke(Command(resume=decision), run_config)
+    elif arg2 == "--resume":
         snapshot = graph.get_state(run_config)
         if not snapshot.next:
             print("Продовжувати нічого: прогін завершено або потоку немає")
@@ -266,7 +289,7 @@ def main():
         graph.invoke(initial_state, run_config)
 
     snapshot = graph.get_state(run_config)
-    _print_state(snapshot.values, snapshot.next)
+    _print_state(snapshot.values, snapshot.next, snapshot.interrupts)
 
 if __name__ == "__main__":
     main()

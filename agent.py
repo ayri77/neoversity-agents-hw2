@@ -6,26 +6,31 @@
 import time
 from datetime import datetime
 from functools import partial
+from typing import Literal
 
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.runnables import Runnable
 from langchain_ollama import ChatOllama
 from langchain_openai import ChatOpenAI
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
+from langgraph.types import interrupt, Command
+from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.errors import GraphBubbleUp
 
 import config
 from prompts import SYSTEM_PROMPTS
 from response import STOP_REASONS, ModelAnswer, answer_request, code_response, collect_sources
 from safety import guard
-from tools import compare_snapshots, get_inventory, get_resource_metrics
+from tools import compare_snapshots, get_inventory, get_resource_metrics, disable_startup_item
 from knowledge import search_knowledge
 
 
 # ============================== Налаштування агента ==============================
 
-LLM_TOOLS = [get_inventory, get_resource_metrics, compare_snapshots, search_knowledge]
+LLM_TOOLS = [get_inventory, get_resource_metrics, compare_snapshots, search_knowledge, disable_startup_item]
+ACTION_TOOLS = {"disable_startup_item"} # дії агента, які потребують підтвердження користувача (HITL)
 
 
 # ============================== Стан графа ==============================
@@ -115,6 +120,8 @@ def run_agent(graph: Runnable, query: str) -> dict:
         # stream доповідає після кожного вузла: updates — хто і що змінив (є назва вузла),
         # values — увесь стан цілком; потрібен лише останній, його повернув би invoke
         for mode, data in graph.stream(initial_state, stream_mode=["updates", "values"]):
+            if mode == "updates" and "__interrupt__" in data:
+                continue            
             if mode == "updates":
                 # рівно одна пара «вузол: оновлення»; якщо раптом дві — краще впасти, ніж записати хибний час
                 [(node, update)] = data.items()
@@ -134,6 +141,8 @@ def run_agent(graph: Runnable, query: str) -> dict:
                 started = time.perf_counter()
             else:
                 state = data
+    except GraphBubbleUp:
+        raise
     except Exception as e:
         error = f"{type(e).__name__}: {e}"
         # повідомлення і подія додаються разом: траєкторія зіставляє їх за порядком
@@ -175,10 +184,44 @@ def route(state: AgentState) -> str:
     """Куди йти після guard: зупинка захистом має перевагу над викликом інструмента."""
     if state["stop_reason"]:
         return "respond"
+    if any(call["name"] in ACTION_TOOLS for call in state["messages"][-1].tool_calls):
+        return "review"
     if state["messages"][-1].tool_calls:
         return "tools"
 
     return "respond"
+
+
+def review(state: AgentState) -> Command[Literal["tools", "agent"]]:
+    """Опрацювання дій користувача: перегляд і редагування."""    
+    decisions = {}
+    message = state["messages"][-1]
+    for call in message.tool_calls:
+        if call["name"] in ACTION_TOOLS:
+            decisions[call["id"]] = interrupt({"tool": call["name"], "args": call["args"], "id": call["id"]})
+            if decisions[call["id"]]["action"] == "reject":
+                break
+    else: # не було reject
+        calls = []
+        for call in message.tool_calls:
+            decision = decisions.get(call["id"])
+            if decision and decision["action"] == "edit":
+                call = call | {"args": call["args"] | decision["args"]}
+            calls.append(call)
+        edited = AIMessage(content=message.content, tool_calls=calls, id=message.id)
+        return Command(update={"messages": [edited], "started_at": time.monotonic()}, goto="tools")
+
+    # був reject
+    replies = []
+    for call in message.tool_calls:
+        decision = decisions.get(call["id"])
+        if decision and decision["action"] == "reject":
+            content = "Користувач відхилив дію. " + decision.get("comment", "")
+        else:
+            content = "Не виконано: у цьому кроці користувач відхилив іншу дію."
+        replies.append(ToolMessage(content, tool_call_id=call["id"], name=call["name"]))
+
+    return Command(update={"messages": replies, "started_at": time.monotonic()},goto="agent")
 
 
 def respond(state: AgentState, answer_llm: Runnable) -> dict:
@@ -206,8 +249,8 @@ def respond(state: AgentState, answer_llm: Runnable) -> dict:
 # ============================== Збірка графа ==============================
 
 
-def build_graph(llm: Runnable, answer_llm: Runnable) -> Runnable:
-    """Зібрати граф: agent → guard → tools або respond."""
+def build_graph(llm: Runnable, answer_llm: Runnable, checkpointer: BaseCheckpointSaver|None=None) -> Runnable:
+    """Зібрати граф: agent → guard → review або tools або respond."""
     builder = StateGraph(AgentState)
 
     # граф передає вузлу лише стан, тож модель підставляємо заздалегідь через partial;
@@ -216,14 +259,15 @@ def build_graph(llm: Runnable, answer_llm: Runnable) -> Runnable:
     builder.add_node("guard", guard)
     builder.add_node("respond", partial(respond, answer_llm=answer_llm))
     builder.add_node("tools", ToolNode(LLM_TOOLS))
+    builder.add_node("review", review)
 
     builder.add_edge(START, "agent")
     builder.add_edge("agent", "guard")
-    builder.add_conditional_edges("guard", route, ["tools", "respond"])
+    builder.add_conditional_edges("guard", route, ["tools", "respond", "review"])
     builder.add_edge("tools", "agent")
     builder.add_edge("respond", END)
 
-    return builder.compile()
+    return builder.compile(checkpointer=checkpointer)
 
 
 # ============================== Запуск ==============================
