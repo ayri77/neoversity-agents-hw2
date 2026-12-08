@@ -157,11 +157,17 @@ def test_load_documents(kn, tmp_path):
 
 
 def test_knowledge_base(kn):
-    # справжня база знань: щонайменше 8 документів, і за типових налаштувань кожен — один чанк
+    # справжня база знань: щонайменше 8 документів; за типових налаштувань кожен чанк у межах ліміту,
+    # у кожному заголовок документа, і жодне слово документа не губиться
     documents = kn.load_documents()
     assert len(documents) >= 8
     assert all(d["title"] and d["text"] for d in documents)
-    assert all(len(kn.chunk_document(d["title"], d["text"], config.CHUNK_MAX_WORDS)) == 1 for d in documents)
+    for d in documents:
+        chunks = kn.chunk_document(d["title"], d["text"], config.CHUNK_MAX_WORDS)
+        assert all(c.startswith(d["title"] + "\n\n") for c in chunks)
+        bodies = [c[len(d["title"]) + 2 :].split() for c in chunks]
+        assert all(len(b) <= config.CHUNK_MAX_WORDS for b in bodies)
+        assert [w for b in bodies for w in b] == d["text"].split()
 
 
 # ============================== index_documents ==============================
