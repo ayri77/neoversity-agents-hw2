@@ -17,6 +17,7 @@ from tools import (
     CompareInput,
     InventoryInput,
     MetricsInput,
+    _apply_actions,
     _diff_section,
     _last_metrics_at,
     _load_inventory,
@@ -25,6 +26,7 @@ from tools import (
     _summarize,
     compare_snapshots,
     data_summary,
+    disable_startup_item,
     get_inventory,
     get_resource_metrics,
 )
@@ -814,3 +816,122 @@ class TestDataSummary:
 
         assert "дні: 2026-11-18, 2026-11-19, 2026-11-20; останній замір: 2026-11-20 10:00" in summary
         assert "з 2026-11-18 до 2026-11-20; останній знімок: 2026-11-20 10:00" in summary
+
+
+# ============================== disable_startup_item і оверлей ==============================
+# Файл оверлею в кожному тесті свій, тимчасовий: фікстура actions_file у conftest.py.
+
+REASON = "стартує з системою, а грають рідко"
+
+
+def startup(at: datetime | None = None) -> dict:
+    """Секція startup з get_inventory за назвою: {name: запис}."""
+    args = {"sections": ["startup"]} | ({"at": at} if at else {})
+    return {item["name"]: item for item in get_inventory.invoke(args)["sections"]["startup"]}
+
+
+def disable(name: str) -> dict:
+    return disable_startup_item.invoke({"name": name, "reason": REASON})
+
+
+class TestDisableStartup:
+    def test_disable(self, actions_file):
+        result = disable("Steam")
+
+        assert result["status"] == "disabled"
+        assert result["name"] == "Steam"
+        assert result["at"] == config.now().isoformat()
+        # дія записана в оверлей з причиною і часом
+        assert json.loads(actions_file.read_text(encoding="utf-8")) == {
+            "actions": [{"action": "disable_startup", "name": "Steam", "reason": REASON, "at": config.now().isoformat()}]
+        }
+
+    def test_inventory_shows_disabled(self):
+        # після дії get_inventory показує елемент вимкненим і позначає, що це дія агента, а не знімок
+        assert startup()["Steam"]["enabled"] is True
+        disable("Steam")
+        steam = startup()["Steam"]
+
+        assert steam["enabled"] is False
+        assert steam["changed_by"] == "disable_startup"
+        assert steam["changed_at"] == config.now().isoformat()
+
+    def test_other_items_untouched(self):
+        before = startup()
+        disable("Steam")
+        after = startup()
+
+        assert {name: item for name, item in after.items() if name != "Steam"} == {
+            name: item for name, item in before.items() if name != "Steam"
+        }
+
+    def test_past_not_rewritten(self):
+        # запит на момент до дії бачить стан без неї: минуле не переписується
+        disable("Steam")
+        assert startup(datetime(2026, 11, 21, 12, 0))["Steam"]["enabled"] is True
+
+    def test_case_file_unchanged(self):
+        # знімки кейсу не змінюються ніколи: дія живе лише в оверлеї
+        before = config.INVENTORY_PATH.read_bytes()
+        disable("Steam")
+        assert config.INVENTORY_PATH.read_bytes() == before
+
+    def test_name_case_insensitive(self, actions_file):
+        # модель може написати назву іншим регістром: записується назва зі знімка
+        result = disable("steam")
+
+        assert result["status"] == "disabled"
+        assert result["name"] == "Steam"
+        assert json.loads(actions_file.read_text(encoding="utf-8"))["actions"][0]["name"] == "Steam"
+
+    def test_two_actions_kept(self, actions_file):
+        # друга дія дописується, а не затирає першу
+        disable("Steam")
+        disable("Docker Desktop")
+
+        names = [a["name"] for a in json.loads(actions_file.read_text(encoding="utf-8"))["actions"]]
+        assert names == ["Steam", "Docker Desktop"]
+        assert not startup()["Steam"]["enabled"] and not startup()["Docker Desktop"]["enabled"]
+
+    def test_already_disabled(self, actions_file):
+        disable("Steam")
+        result = disable("Steam")
+
+        assert result["status"] == "already_disabled"
+        assert result["messages"]
+        assert len(json.loads(actions_file.read_text(encoding="utf-8"))["actions"]) == 1
+
+    def test_not_found(self, actions_file):
+        result = disable("Notion")
+
+        assert result["status"] == "not_found"
+        assert result["messages"]
+        # що в автозапуску є — щоб модель могла виправити назву
+        assert set(result["available"]) == set(startup())
+        assert not actions_file.exists()
+
+    def test_compare_shows_change(self):
+        # порівняння з моментом після дії показує зміну пари before/after
+        disable("Steam")
+        result = compare_snapshots.invoke({"start": datetime(2026, 11, 15, 12, 0), "sections": ["startup"]})
+        changed = result["sections"]["startup"]["changed"]
+
+        assert [(c["before"]["name"], c["before"]["enabled"], c["after"]["enabled"]) for c in changed] == [
+            ("Steam", True, False)
+        ]
+
+    def test_apply_actions_does_not_mutate(self):
+        # накладання дій працює на копії: знімок, переданий у функцію, лишається як був
+        snapshot = _snapshot_at(_load_inventory(config.INVENTORY_PATH), config.now())
+        before = json.dumps(snapshot)
+        action = {"action": "disable_startup", "name": "Steam", "reason": REASON, "at": config.now().isoformat()}
+
+        applied = _apply_actions(snapshot, [action], config.now())
+
+        assert json.dumps(snapshot) == before
+        assert {i["name"]: i["enabled"] for i in applied["sections"]["startup"]}["Steam"] is False
+
+    def test_no_actions_file(self, actions_file):
+        # файлу оверлею немає — дій не було, дані як у знімку
+        assert not actions_file.exists()
+        assert all(item["enabled"] for item in startup().values())

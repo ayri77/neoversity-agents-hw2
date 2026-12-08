@@ -7,3 +7,4 @@ runs/
 
 agent_state.db*
 chroma_db/
+actions.json

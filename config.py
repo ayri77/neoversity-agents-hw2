@@ -16,6 +16,8 @@ METRICS_PATH = CASE_DIR / "metrics.json"
 INVENTORY_PATH = CASE_DIR / "inventory.json"
 TEST_CASES_PATH = CASE_DIR / "test_cases.json"
 RUNS_PATH = PROJECT_DIR / "runs"
+# дії агента над системою (оверлей поверх знімків): знімки кейсу не змінюються ніколи; у git не йде
+ACTIONS_PATH = PROJECT_DIR / "actions.json"
 
 
 # ============================== Формат даних ==============================

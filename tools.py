@@ -1,9 +1,11 @@
-"""Інструменти агента для аналізу стану ноутбука (Завдання 1).
+"""Інструменти агента для аналізу стану ноутбука.
 
-Усі інструменти лише читають дані з файлу кейсу і нічого не змінюють.
-Контракти інструментів і формат даних: docs/tools.md.
+Інструменти ДЗ №1 лише читають дані з файлу кейсу. Єдиний інструмент-дія — disable_startup_item (ДЗ №2):
+він не змінює ні систему, ні знімки, а записує дію в оверлей config.ACTIONS_PATH, і читання показує
+стан уже з нею. Контракти інструментів і формат даних: docs/tools.md.
 """
 
+import copy
 import json
 from datetime import datetime
 from pathlib import Path
@@ -273,7 +275,10 @@ def get_inventory(at: datetime, sections: list[str], query: str | None) -> dict:
 
     messages = []
 
-    snapshot = _snapshot_at(_load_inventory(INVENTORY_PATH), at)
+    # дії агента (оверлей) накладаються поверх знімка: див. «Дії над системою» нижче
+    snapshot = _apply_actions(
+        _snapshot_at(_load_inventory(INVENTORY_PATH), at), _load_actions(config.ACTIONS_PATH), at
+    )
     info = _moment_info(at, snapshot)
 
     if info["snapshot_at"] is None:
@@ -383,8 +388,9 @@ def compare_snapshots(start: datetime, end: datetime, sections: list[str]) -> di
     """
 
     snapshots = _load_inventory(INVENTORY_PATH)
-    old_snapshot = _snapshot_at(snapshots, start)
-    new_snapshot = _snapshot_at(snapshots, end)
+    actions = _load_actions(config.ACTIONS_PATH)
+    old_snapshot = _apply_actions(_snapshot_at(snapshots, start), actions, start)
+    new_snapshot = _apply_actions(_snapshot_at(snapshots, end), actions, end)
 
     start_info = _moment_info(start, old_snapshot)
     end_info = _moment_info(end, new_snapshot)
@@ -416,6 +422,100 @@ def compare_snapshots(start: datetime, end: datetime, sections: list[str]) -> di
 
                 result["sections"][section] = _diff_section(old_section, new_section, key)
 
+    return result
+
+
+# ============================== Дії над системою: оверлей ==============================
+# Агент не змінює справжню систему і не переписує знімки кейсу. Виконана дія дописується у файл
+# config.ACTIONS_PATH, а get_inventory і compare_snapshots накладають її поверх знімка для моментів,
+# не раніших за дію. Минуле не переписується: запит на дату до дії бачить стан без неї.
+
+
+def _load_actions(path: Path) -> list[dict]:
+    """Виконані дії з файлу оверлею, у порядку виконання; файлу немає — дій не було."""
+    if not path.exists():
+        return []
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)["actions"]
+
+
+def _save_action(path: Path, action: dict) -> None:
+    """Дописати дію у файл оверлею; попередні дії не змінюються."""
+    actions = _load_actions(path) + [action]
+    path.write_text(json.dumps({"actions": actions}, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _apply_actions(snapshot: dict | None, actions: list[dict], moment: datetime) -> dict | None:
+    """Знімок з накладеними діями, виконаними не пізніше за moment; переданий знімок не змінюється.
+
+    Змінений запис позначено полями changed_by (яка дія) і changed_at (коли): видно, що цей стан
+    узято не зі знімка, а з дії агента.
+    """
+    if snapshot is None:
+        return None
+    result = copy.deepcopy(snapshot)
+    for action in actions:
+        if datetime.fromisoformat(action["at"]) > moment:
+            continue
+        if action["action"] == "disable_startup":
+            for item in result["sections"]["startup"]:
+                if item["name"] == action["name"]:
+                    item.update({"enabled": False, "changed_by": action["action"], "changed_at": action["at"]})
+    return result
+
+
+class DisableStartupInput(BaseModel):
+    """Параметри вимкнення елемента автозапуску"""
+
+    name: str = Field(
+        description="Назва елемента автозапуску так, як її повертає get_inventory (поле name секції startup), наприклад 'Steam'."
+    )
+    reason: str = Field(
+        description="Чому варто вимкнути, коротко і з опорою на дані. Це пояснення побачить користувач, коли вирішуватиме, чи погодитися."
+    )
+
+
+@tool(args_schema=DisableStartupInput)
+def disable_startup_item(name: str, reason: str) -> dict:
+    """
+    Вимикає програму в автозапуску ноутбука: вона більше не стартуватиме сама під час входу
+    в систему, але лишається встановленою, і запустити її можна вручну.
+
+    Це дія, а не читання даних: вона змінює систему, тож виконується лише після підтвердження
+    користувача. Викликай, тільки коли користувач просить вимкнути елемент автозапуску або
+    погодився на це. Назву бери з get_inventory, секція startup.
+
+    Повертає status: disabled — вимкнено; already_disabled — елемент уже вимкнений, нічого
+    не змінено; not_found — такого елемента в автозапуску немає, нічого не змінено, а поле
+    available перелічує, що в автозапуску є.
+    """
+    now = config.now()
+    snapshot = _apply_actions(
+        _snapshot_at(_load_inventory(INVENTORY_PATH), now), _load_actions(config.ACTIONS_PATH), now
+    )
+    items = snapshot["sections"]["startup"] if snapshot else []
+    # назву порівнюємо без урахування регістру, а записуємо так, як вона є в знімку
+    found = next((item for item in items if item["name"].casefold() == name.strip().casefold()), None)
+
+    result = {"name": name, "status": None, "at": now.isoformat(), "messages": []}
+    if found is None:
+        result["status"] = "not_found"
+        result["available"] = [item["name"] for item in items]
+        result["messages"].append("Такого елемента в автозапуску немає: нічого не змінено")
+        return result
+
+    result["name"] = found["name"]
+    if not found["enabled"]:
+        result["status"] = "already_disabled"
+        result["messages"].append("Елемент уже вимкнений: нічого не змінено")
+        return result
+
+    _save_action(
+        config.ACTIONS_PATH,
+        {"action": "disable_startup", "name": found["name"], "reason": reason, "at": now.isoformat()},
+    )
+    result["status"] = "disabled"
+    result["messages"].append("Елемент вимкнено: під час наступного входу в систему він не запуститься")
     return result
 
 
