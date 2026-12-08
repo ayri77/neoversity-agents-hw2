@@ -85,3 +85,14 @@ RESPONDER_PROMPT_VERSION = "1"
 
 SQL_AGENT_STATE = PROJECT_DIR / "agent_state.db"
 HISTORY_TURNS = 3
+
+
+# ============================ База знань ===========================
+
+KNOWLEDGE_DIR = PROJECT_DIR / "data" / "knowledge"
+CHROMA_PATH = PROJECT_DIR / "chroma_db"
+KNOWLEDGE_COLLECTION = "knowledge"
+EMBEDDING_MODEL = "bge-m3"
+CHUNK_MAX_WORDS = 300   # ліміт чанка у словах, без заголовка
+CHUNK_OVERLAP_WORDS = 0  # скільки слів попереднього чанка повторювати на початку наступного
+KNOWLEDGE_TOP_K = 3     # скільки чанків повертає пошук

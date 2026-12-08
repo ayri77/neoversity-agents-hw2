@@ -20,11 +20,12 @@ from prompts import SYSTEM_PROMPTS
 from response import STOP_REASONS, ModelAnswer, answer_request, code_response, collect_sources
 from safety import guard
 from tools import compare_snapshots, get_inventory, get_resource_metrics
+from knowledge import search_knowledge
 
 
 # ============================== Налаштування агента ==============================
 
-LLM_TOOLS = [get_inventory, get_resource_metrics, compare_snapshots]
+LLM_TOOLS = [get_inventory, get_resource_metrics, compare_snapshots, search_knowledge]
 
 
 # ============================== Стан графа ==============================
