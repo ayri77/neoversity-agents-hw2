@@ -113,9 +113,8 @@ def _check_expected(result: dict, expected: dict) -> dict:
     if tools_match == "exact":
         if set(expected["tool_calls"]) != set(called_tools):
             check_result["tool_calls"] = {"expected": expected["tool_calls"], "real": called_tools}
-    elif tools_match == "subset":
-        if not set(expected["tool_calls"]).issubset(called_tools):
-            check_result["tool_calls"] = {"expected": expected["tool_calls"], "real": called_tools}
+    elif tools_match == "subset" and not set(expected["tool_calls"]).issubset(called_tools):
+        check_result["tool_calls"] = {"expected": expected["tool_calls"], "real": called_tools}
 
     if steps > expected["max_steps"]:
         check_result["max_steps"] = {"expected": expected["max_steps"], "real": steps}

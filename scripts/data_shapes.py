@@ -19,23 +19,23 @@ from pprint import pformat
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-import config  # noqa: E402
+import config
 
 config.ACTIONS_PATH = Path(tempfile.mkdtemp()) / "actions.json"  # оверлей — тимчасовий, не проєктний
 
-import chromadb  # noqa: E402
-from chromadb import Documents, EmbeddingFunction, Embeddings  # noqa: E402
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage  # noqa: E402
-from langgraph.checkpoint.memory import InMemorySaver  # noqa: E402
-from langgraph.types import Command, Interrupt  # noqa: E402
-from pydantic import BaseModel  # noqa: E402
+import chromadb
+from chromadb import Documents, EmbeddingFunction, Embeddings
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.types import Command, Interrupt
+from pydantic import BaseModel
 
-import agent  # noqa: E402
-import knowledge  # noqa: E402
-import plan_execute  # noqa: E402
-import tools  # noqa: E402
-from planning import Plan, ReplanDecision  # noqa: E402
-from response import ModelAnswer  # noqa: E402
+import agent
+import knowledge
+import plan_execute
+import tools
+from planning import Plan, ReplanDecision
+from response import ModelAnswer
 
 OUT = ROOT / "docs" / "data-shapes.md"
 HAS_HITL = hasattr(agent, "ACTION_TOOLS")
@@ -177,10 +177,12 @@ def path_map() -> str:
 
     lines = [
         "# Карта шляхів: звідки що дістати\n",
-        "Кожен вираз нижче скрипт **виконав** на справжньому об'єкті прогону; у колонці праворуч — що він "
-        "повернув. Тип у підказці Cursor тут не допоможе: у `messages` лежать повідомлення різних класів, "
-        "і лише в `AIMessage` є `tool_calls`. Якщо хочеш підказки ключів — анотуй змінну: "
-        '`message: AIMessage = state["messages"][-1]`.\n',
+        (
+            "Кожен вираз нижче скрипт **виконав** на справжньому об'єкті прогону; у колонці праворуч — що він "
+            "повернув. Тип у підказці Cursor тут не допоможе: у `messages` лежать повідомлення різних класів, "
+            "і лише в `AIMessage` є `tool_calls`. Якщо хочеш підказки ключів — анотуй змінну: "
+            '`message: AIMessage = state["messages"][-1]`.\n'
+        ),
     ]
     for ctx, expr, note in PATHS:
         if expr is None:
@@ -191,7 +193,7 @@ def path_map() -> str:
             continue
         if ctx not in CONTEXT:
             continue
-        value = eval(expr, {"json": json}, {ctx: CONTEXT[ctx]})  # noqa: S307 — вирази наші, зі списку вище
+        value = eval(expr, {"json": json}, {ctx: CONTEXT[ctx]})  # eval безпечний: вирази наші, зі списку PATHS
         shown = pformat(simple(value), width=10_000, sort_dicts=False).replace("|", "\\|").replace("\n", " ")
         if len(shown) > 90:
             shown = shown[:90] + "…"

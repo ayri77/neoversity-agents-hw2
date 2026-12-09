@@ -208,7 +208,7 @@ class TestReview:
 
     def test_first_reject_stops_questions(self, actions_file):
         # перша дія відхилена — про другу не питаємо: однаково не виконається нічого
-        graph, llm = start(
+        graph, _ = start(
             ai(disable_call("Steam", "call_1"), disable_call("Docker Desktop", "call_2")), AIMessage("Добре")
         )
         out = resume(graph, {"action": "reject", "comment": "не треба"})

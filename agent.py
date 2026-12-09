@@ -140,7 +140,7 @@ def run_agent(graph: Runnable, query: str) -> dict:
                 state = data
     except GraphBubbleUp:
         raise
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — будь-який збій стає відповіддю error; пауза HITL пропущена вище
         error = f"{type(e).__name__}: {e}"
         # повідомлення і подія додаються разом: траєкторія зіставляє їх за порядком
         error_message = AIMessage(f"Помилка виконання: {error}")

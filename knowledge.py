@@ -62,6 +62,7 @@ def chunk_document(title: str, text: str, max_words: int, overlap_words: int = 0
         return [chunk_title + text]
 
     chunks = []
+    prev_words: list[str] = []  # слова попереднього чанка — для перекриття наступного
     start = 0
     n = len(text)
     while start < n:

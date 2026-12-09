@@ -26,3 +26,5 @@ testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 120
+# docs/data-shapes.md генерує scripts/data_shapes.py (вивід pprint): форматувати його не треба
+extend-exclude = ["docs"]

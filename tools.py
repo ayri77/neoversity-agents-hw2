@@ -63,8 +63,9 @@ def _normalize_choices(v: Any, allowed: tuple[str], choices_name: str) -> list[s
     """Нормалізація обраних секцій, метрик: перевести в нижній регістр та перевірити на валідність"""
     if isinstance(v, str):
         v = [v]
+    # саме ValueError, не TypeError: лише його Pydantic перетворює на зрозумілу помилку валідації
     if not isinstance(v, list):
-        raise ValueError(f"{choices_name.capitalize()} повинні бути списком з рядків")
+        raise ValueError(f"{choices_name.capitalize()} повинні бути списком з рядків")  # noqa: TRY004
     if not all(isinstance(item, str) for item in v):
         raise ValueError(f"{choices_name.capitalize()} повинні бути списком з рядків")
 
@@ -230,9 +231,8 @@ def _matches(record: dict, fields: list[str], query: str) -> bool:
     """Чи містить хоч одне текстове поле запису query (без урахування регістру)."""
     for field in fields:
         value = record.get(field)
-        if isinstance(value, str):
-            if query.casefold() in value.casefold():
-                return True
+        if isinstance(value, str) and query.casefold() in value.casefold():
+            return True
     return False
 
 

@@ -40,4 +40,4 @@ def test_tools_menu_full_description():
 def test_tools_menu_indent():
     # продовження опису зсунуте під назву: модель бачить, де закінчується один інструмент
     for line in tools_menu(LLM_TOOLS).splitlines():
-        assert line == "" or line.startswith("- ") or line.startswith("  ")
+        assert line == "" or line.startswith(("- ", "  "))
