@@ -7,7 +7,6 @@ from pydantic import BaseModel, Field
 
 from prompts import schema_fields
 
-
 ANSWER_STATUSES = Literal["answered", "no_data", "unsupported", "needs_clarification"]
 ANSWER_INSTRUCTION = "Оформи свою останню відповідь: заповни поля, текст відповіді не скорочуй. Поля:"
 STOP_REASONS = {

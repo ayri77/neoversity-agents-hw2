@@ -13,7 +13,6 @@ from pydantic import BaseModel, Field
 
 import config
 
-
 # ============================== Чанкінг ==============================
 
 
@@ -32,11 +31,11 @@ def chunk_document(title: str, text: str, max_words: int, overlap_words: int = 0
         r = t.find("\n\n", s)
         return len(t) if r == -1 else r
 
-    SENTENCE_END = re.compile(r"[.!?]\s")   # [.!?] — один із трьох знаків; \s — пробіл або перенос рядка
+    SENTENCE_END = re.compile(r"[.!?]\s")  # [.!?] — один із трьох знаків; \s — пробіл або перенос рядка
 
     def _next_s(t: str, s: int) -> int:
-        m = SENTENCE_END.search(t, s)       # як t.find, тільки шукає шаблон; s — звідки починати
-        return len(t) if m is None else m.start() + 1   # позиція одразу після . ! ?
+        m = SENTENCE_END.search(t, s)  # як t.find, тільки шукає шаблон; s — звідки починати
+        return len(t) if m is None else m.start() + 1  # позиція одразу після . ! ?
 
     def _next_w(t: str, s: int) -> int:
         r = t.find(" ", s)
@@ -51,8 +50,8 @@ def chunk_document(title: str, text: str, max_words: int, overlap_words: int = 0
         while end < limit:
             candidate = min(next_end(text, end + 1), limit)
             if len(text[start:candidate].split()) > max_words:
-                break                       # не влазить — кусок закінчується на end
-            end = candidate                 # влазить — беремо
+                break  # не влазить — кусок закінчується на end
+            end = candidate  # влазить — беремо
         return end
 
     if overlap_words >= max_words:
@@ -66,23 +65,23 @@ def chunk_document(title: str, text: str, max_words: int, overlap_words: int = 0
     start = 0
     n = len(text)
     while start < n:
-        p_end = _next_p(text, start)                         # кінець поточного абзацу
-        if len(text[start:p_end].split()) <= max_words:      # абзац влазить — клеїмо абзаци
+        p_end = _next_p(text, start)  # кінець поточного абзацу
+        if len(text[start:p_end].split()) <= max_words:  # абзац влазить — клеїмо абзаци
             end = _grow(start, p_end, _next_p, n)
         else:
-            s_end = min(_next_s(text, start), p_end)         # кінець першого речення
+            s_end = min(_next_s(text, start), p_end)  # кінець першого речення
             if len(text[start:s_end].split()) <= max_words:  # речення влазить — клеїмо речення
                 end = _grow(start, s_end, _next_s, p_end)
-            else:                                            # речення не влазить — клеїмо слова
+            else:  # речення не влазить — клеїмо слова
                 end = _grow(start, _next_w(text, start), _next_w, s_end)
 
         piece = text[start:end].strip()
-        if overlap_words and chunks:          # перевірка overlap_words обов'язкова: [-0:] повернув би ВЕСЬ список
+        if overlap_words and chunks:  # перевірка overlap_words обов'язкова: [-0:] повернув би ВЕСЬ список
             piece = " ".join(prev_words[-overlap_words:]) + "\n\n" + piece
         chunks.append(chunk_title + piece)
         prev_words = text[start:end].split()
         start = end
-        while start < n and text[start].isspace():   # пропускаємо будь-який розділювач: пробіл, \n\n
+        while start < n and text[start].isspace():  # пропускаємо будь-який розділювач: пробіл, \n\n
             start += 1
 
     return chunks
@@ -100,14 +99,16 @@ def load_documents(folder: Path = config.KNOWLEDGE_DIR) -> list[dict]:
     documents = []
     for file in sorted(folder.glob("*.md")):
         content = file.read_text(encoding="utf-8")
-        first, _, rest = content.partition("\n")   # partition ріже по ПЕРШОМУ "\n": (до, "\n", після)
+        first, _, rest = content.partition("\n")  # partition ріже по ПЕРШОМУ "\n": (до, "\n", після)
         title = first.removeprefix("# ").strip()
-        text = rest.strip()                         # strip прибирає порожній рядок після заголовка і "\n" у кінці
-        documents.append({
-            "source": file.stem,
-            "title": title,
-            "text": text,
-        })
+        text = rest.strip()  # strip прибирає порожній рядок після заголовка і "\n" у кінці
+        documents.append(
+            {
+                "source": file.stem,
+                "title": title,
+                "text": text,
+            }
+        )
     return documents
 
 
@@ -139,8 +140,7 @@ def index_documents(
             ids=[f"{source}#{n}" for n in range(chunks_count)],
             documents=chunks,
             metadatas=[
-                {"source": source, "title": title, "chunk": n, "chunks": chunks_count}
-                for n in range(chunks_count)
+                {"source": source, "title": title, "chunk": n, "chunks": chunks_count} for n in range(chunks_count)
             ],
         )
 
@@ -182,9 +182,7 @@ def search(collection, query: str, k: int = config.KNOWLEDGE_TOP_K) -> list[dict
     result = []
 
     for text, meta, distance in zip(found["documents"][0], found["metadatas"][0], found["distances"][0]):
-        result.append(
-            {"source": meta["source"], "title": meta["title"], "text": text, "distance": round(distance, 3)}
-        )
+        result.append({"source": meta["source"], "title": meta["title"], "text": text, "distance": round(distance, 3)})
 
     return result
 

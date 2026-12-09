@@ -1,12 +1,11 @@
 """Тести відповіді: джерела з історії, схема відповіді моделі та запит до неї."""
 
 import pytest
+from histories import history_full, history_no_repeat, history_sources
 from langchain_core.messages import HumanMessage
 from pydantic import ValidationError
 
-from histories import history_full, history_no_repeat, history_sources
 from response import ANSWER_INSTRUCTION, ModelAnswer, answer_request, collect_sources
-
 
 # ============================== Джерела ==============================
 

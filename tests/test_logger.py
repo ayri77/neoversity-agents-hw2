@@ -3,11 +3,11 @@
 import json
 from pathlib import Path
 
+import histories
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 import config
-import histories
 from logger import _trajectory_steps, save_trajectories
 
 

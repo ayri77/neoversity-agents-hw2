@@ -26,7 +26,6 @@ from config import (
     timezone,
 )
 
-
 # ============================== Спільні перевірки параметрів ==============================
 
 
@@ -73,9 +72,7 @@ def _normalize_choices(v: Any, allowed: tuple[str], choices_name: str) -> list[s
     bad = [item for item in v if item not in allowed]
     if bad:
         # якщо є невідомі, то повертаємо помилку
-        raise ValueError(
-            f"Невідомі {choices_name}: {', '.join(bad)}. Допустимі {choices_name}: {', '.join(allowed)}"
-        )
+        raise ValueError(f"Невідомі {choices_name}: {', '.join(bad)}. Допустимі {choices_name}: {', '.join(allowed)}")
 
     # список без дублів: ключі словника унікальні й зберігають порядок першої появи
     return list(dict.fromkeys(v))
@@ -172,9 +169,7 @@ def get_resource_metrics(start: datetime, end: datetime, metrics: list[str]) -> 
     }
 
     for metric in metrics or METRIC_FIELDS:
-        result[metric] = {
-            field: _summarize([p[metric][field] for p in points]) for field in METRIC_FIELDS[metric]
-        }
+        result[metric] = {field: _summarize([p[metric][field] for p in points]) for field in METRIC_FIELDS[metric]}
 
     return result
 
@@ -277,9 +272,7 @@ def get_inventory(at: datetime, sections: list[str], query: str | None) -> dict:
     messages = []
 
     # дії агента (оверлей) накладаються поверх знімка: див. «Дії над системою» нижче
-    snapshot = _apply_actions(
-        _snapshot_at(_load_inventory(INVENTORY_PATH), at), _load_actions(config.ACTIONS_PATH), at
-    )
+    snapshot = _apply_actions(_snapshot_at(_load_inventory(INVENTORY_PATH), at), _load_actions(config.ACTIONS_PATH), at)
     info = _moment_info(at, snapshot)
 
     if info["snapshot_at"] is None:
@@ -432,17 +425,21 @@ def compare_snapshots(start: datetime, end: datetime, sections: list[str]) -> di
 # не раніших за дію. Минуле не переписується: запит на дату до дії бачить стан без неї.
 
 
+# ToolNode виконує кілька викликів з одного повідомлення паралельно, у потоках. Блокування потрібне на
+# трьох місцях: запис (інакше дві дії одночасно прочитали б файл, і друга затерла б першу), читання
+# (write_text спершу обрізає файл — паралельне читання бачило б порожній файл) і вся перевірка в
+# disable_startup_item (інакше два виклики обидва бачать елемент увімкненим і обидва пишуть дію).
+# RLock, бо ці місця вкладені: disable_startup_item тримає блокування і викликає _load_actions/_save_action
+_ACTIONS_LOCK = threading.RLock()
+
+
 def _load_actions(path: Path) -> list[dict]:
     """Виконані дії з файлу оверлею, у порядку виконання; файлу немає — дій не було."""
-    if not path.exists():
-        return []
-    with open(path, encoding="utf-8") as f:
-        return json.load(f)["actions"]
-
-
-# ToolNode виконує кілька викликів з одного повідомлення паралельно, у потоках: без блокування дві дії
-# одночасно прочитали б той самий файл, і запис другої затер би першу
-_ACTIONS_LOCK = threading.Lock()
+    with _ACTIONS_LOCK:
+        if not path.exists():
+            return []
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)["actions"]
 
 
 def _save_action(path: Path, action: dict) -> None:
@@ -478,7 +475,11 @@ class DisableStartupInput(BaseModel):
         description="Назва елемента автозапуску так, як її повертає get_inventory (поле name секції startup), наприклад 'Steam'."
     )
     reason: str = Field(
-        description="Чому варто вимкнути, коротко і з опорою на дані. Це пояснення побачить користувач, коли вирішуватиме, чи погодитися."
+        description=(
+            "Чому вимкнути саме цей елемент: що це за програма і чому вона зайва в автозапуску, "
+            "одним реченням і з опорою на дані. Загальні фрази на кшталт «згідно з планом» чи "
+            "«для оптимізації» не годяться: це пояснення побачить користувач, коли вирішуватиме, чи погодитися."
+        )
     )
 
 
@@ -497,6 +498,13 @@ def disable_startup_item(name: str, reason: str) -> dict:
     ніколи, нічого не змінено; not_found — такого елемента в автозапуску немає, нічого не змінено,
     а поле available перелічує, що в автозапуску є.
     """
+    # перевірка стану і запис — один крок: паралельний виклик чекає, доки цей допише дію
+    with _ACTIONS_LOCK:
+        return _disable_startup(name, reason)
+
+
+def _disable_startup(name: str, reason: str) -> dict:
+    """Тіло disable_startup_item; викликати лише під _ACTIONS_LOCK."""
     now = config.now()
     snapshot = _apply_actions(
         _snapshot_at(_load_inventory(INVENTORY_PATH), now), _load_actions(config.ACTIONS_PATH), now
@@ -557,8 +565,7 @@ def data_summary(metrics_path: Path = METRICS_PATH, inventory_path: Path = INVEN
     if metric_times:
         days = sorted({t.strftime("%Y-%m-%d") for t in metric_times})
         metrics_line += (
-            f": замірів {len(metric_times)}, дні: {', '.join(days)};"
-            f" останній замір: {metric_times[-1]:%Y-%m-%d %H:%M}"
+            f": замірів {len(metric_times)}, дні: {', '.join(days)}; останній замір: {metric_times[-1]:%Y-%m-%d %H:%M}"
         )
     else:
         metrics_line += ": замірів немає"

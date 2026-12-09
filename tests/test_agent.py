@@ -3,15 +3,14 @@
 from datetime import datetime
 
 import pytest
+from fakes import FakeModel, SlowModel
+from histories import ai_call, history_no_call, history_no_repeat, history_repeat, history_sources
 from langchain_core.messages import AIMessage, SystemMessage
 
 import config
 from agent import AgentState, PromptsError, agent, build_graph, prepare_agent, respond, route, run_agent
-from histories import ai_call, history_no_call, history_no_repeat, history_repeat, history_sources
 from prompts import SYSTEM_PROMPTS
-from fakes import FakeModel, SlowModel
 from response import STOP_REASONS, ModelAnswer, answer_request, collect_sources
-
 
 # ============================== route ==============================
 

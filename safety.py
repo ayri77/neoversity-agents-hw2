@@ -9,7 +9,6 @@ from langchain_core.messages import AIMessage
 
 import config
 
-
 # ============================== Перевірки ==============================
 
 

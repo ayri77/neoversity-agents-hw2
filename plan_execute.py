@@ -1,20 +1,19 @@
 import operator
+import sqlite3
+import sys
 import time
 from functools import partial
 from typing import Annotated, Literal, TypedDict
 
-import sqlite3
-import sys
-
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_core.runnables import Runnable
+from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command
-from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
-from langgraph.checkpoint.sqlite import SqliteSaver
-from langgraph.checkpoint.base import BaseCheckpointSaver
 
 import config
-from agent import _make_llm, LLM_TOOLS, prepare_agent, run_agent
+from agent import LLM_TOOLS, _make_llm, prepare_agent, run_agent
 from planning import Plan, ReplanDecision
 from prompts import PLANNER_PROMPT, REPLANNER_PROMPT, RESPONDER_PROMPT, schema_fields, tools_menu
 from response import ModelAnswer, code_response
@@ -34,6 +33,7 @@ def add_or_reset(old: list, new: list | None) -> list:
 
 class PlanExecuteState(TypedDict):
     """State of the plan execution."""
+
     query: str
     goal: str
     plan: list[str]
@@ -47,24 +47,29 @@ class PlanExecuteState(TypedDict):
 def _format_past_steps(past_steps: list) -> str:
     result = ""
     for ps in past_steps:
-        result += f"Крок: {ps["step"]}\n"
-        result += f"Результат ({ps["result"]["status"]}): {ps["result"]["answer"]}\n"
-    
+        result += f"Крок: {ps['step']}\n"
+        result += f"Результат ({ps['result']['status']}): {ps['result']['answer']}\n"
+
     return result
 
 
-def planner(state: PlanExecuteState, planner_llm:Runnable) -> Command[Literal["executor", "responder"]]:
+def planner(state: PlanExecuteState, planner_llm: Runnable) -> Command[Literal["executor", "responder"]]:
 
     data_summary_results = data_summary()
     planner_prompt = PLANNER_PROMPT[config.PLANNER_PROMPT_VERSION]
     current_date = config.now().strftime("%Y-%m-%d %H:%M")
 
-    system_text = planner_prompt.format(tools=tools_menu(LLM_TOOLS), fields=schema_fields(Plan), current_date=current_date, data_summary=data_summary_results)
+    system_text = planner_prompt.format(
+        tools=tools_menu(LLM_TOOLS),
+        fields=schema_fields(Plan),
+        current_date=current_date,
+        data_summary=data_summary_results,
+    )
     prompt = [SystemMessage(system_text)]
-    for h in state["history"][-config.HISTORY_TURNS:]:
+    for h in state["history"][-config.HISTORY_TURNS :]:
         prompt.append(HumanMessage(h["query"]))
         prompt.append(AIMessage(h["answer"]))
-    
+
     prompt.append(HumanMessage(state["query"]))
 
     out = planner_llm.invoke(prompt)
@@ -91,8 +96,6 @@ def executor(state: PlanExecuteState, executor_graph: Runnable) -> dict:
     out = run_agent(executor_graph, task)
     end = time.perf_counter()
 
-
-    
     return {"past_steps": [{"step": step, "result": out["response"], "duration_s": end - start}]}
 
 
@@ -103,17 +106,17 @@ def replanner(state: PlanExecuteState, replanner_llm: Runnable) -> Command[Liter
     if len(state["past_steps"]) >= config.MAX_EXECUTED_STEPS:
         return Command(update={"stop_reason": "step_limit", "plan": state["plan"][1:]}, goto="responder")
 
-    goal=state["goal"]
+    goal = state["goal"]
     previous_results = _format_past_steps(state["past_steps"])
     current_plan = "\n".join("- " + s for s in state["plan"][1:])
     current_date = config.now().strftime("%Y-%m-%d %H:%M")
     replanner_prompt = REPLANNER_PROMPT[config.REPLANNER_PROMPT_VERSION]
 
     system_text = replanner_prompt.format(
-        tools=tools_menu(LLM_TOOLS), 
-        fields=schema_fields(ReplanDecision), 
-        previous_results=previous_results, 
-        current_plan=current_plan, 
+        tools=tools_menu(LLM_TOOLS),
+        fields=schema_fields(ReplanDecision),
+        previous_results=previous_results,
+        current_plan=current_plan,
         current_date=current_date,
         goal=goal,
     )
@@ -125,7 +128,7 @@ def replanner(state: PlanExecuteState, replanner_llm: Runnable) -> Command[Liter
         return Command(update={"plan": []}, goto="responder")
 
     if out.action == "replan" and out.updated_steps and state["replans"] < config.MAX_REPLANS:
-        return Command(update={"plan": out.updated_steps, "replans": state["replans"]+1}, goto="executor")
+        return Command(update={"plan": out.updated_steps, "replans": state["replans"] + 1}, goto="executor")
     else:
         rest = state["plan"][1:]
         if not rest:
@@ -175,7 +178,11 @@ def responder(state: PlanExecuteState, responder_llm: Runnable) -> dict:
 
 
 def build_graph(
-    planner_llm: Runnable, executor_graph: Runnable, replanner_llm: Runnable, responder_llm: Runnable, checkpointer: BaseCheckpointSaver | None = None,
+    planner_llm: Runnable,
+    executor_graph: Runnable,
+    replanner_llm: Runnable,
+    responder_llm: Runnable,
+    checkpointer: BaseCheckpointSaver | None = None,
 ) -> Runnable:
     """Граф planner → executor → replanner → responder.
 
@@ -200,6 +207,7 @@ def build_graph(
 
     return builder.compile(checkpointer=checkpointer)
 
+
 def new_question(query: str) -> dict:
     return {
         "query": query,
@@ -207,6 +215,7 @@ def new_question(query: str) -> dict:
         "past_steps": None,
         "replans": 0,
         "stop_reason": None,
+        "response": None,  # інакше на паузі нового питання друкується відповідь на попереднє
     }
 
 
@@ -214,11 +223,11 @@ def _print_state(values: dict, next_nodes: tuple, interrupts=()) -> None:
     if not values:
         print("По даному thread немає даних")
         return
-    
-    print("="*15)
+
+    print("=" * 15)
     print(f"query = {values['query']}")
-    print("="*5," steps ","="*5)
-    for n,ps in enumerate(values["past_steps"], start=1):
+    print("=" * 5, " steps ", "=" * 5)
+    for n, ps in enumerate(values["past_steps"], start=1):
         print(f"{n}. step = {ps['step']}; status = {ps['result']['status']} ({ps['duration_s']:.1f})")
         for src in ps["result"]["sources"]:
             print(f"\t{src['tool']} ({src['args']})")
@@ -233,7 +242,8 @@ def _print_state(values: dict, next_nodes: tuple, interrupts=()) -> None:
             print(f"stopped = {response['stop_reason']}")
         print(f"response = {response['answer']}")
 
-def parse_decision(args: list[str]|None) -> dict|None:
+
+def parse_decision(args: list[str] | None) -> dict | None:
     if not args:
         return None
     if args[0] == "--approve":
@@ -256,9 +266,7 @@ def main():
         ReplanDecision
     )
     # фінальна відповідь у формі ДЗ №1: та сама схема ModelAnswer
-    responder_llm = _make_llm(config.LLM_COLD_START_TIMEOUT, config.LLM_REASONING).with_structured_output(
-        ModelAnswer
-    )
+    responder_llm = _make_llm(config.LLM_COLD_START_TIMEOUT, config.LLM_REASONING).with_structured_output(ModelAnswer)
 
     conn = sqlite3.connect(config.SQL_AGENT_STATE, check_same_thread=False)
     checkpointer = SqliteSaver(conn)
@@ -291,6 +299,6 @@ def main():
     snapshot = graph.get_state(run_config)
     _print_state(snapshot.values, snapshot.next, snapshot.interrupts)
 
+
 if __name__ == "__main__":
     main()
-

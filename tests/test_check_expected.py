@@ -1,11 +1,10 @@
 """Тести _check_expected: база, на якій усе проходить, + одна відмінність на рядок."""
 
 import pytest
+from histories import history_no_call
 from langchain_core.messages import AIMessage
 
-from histories import history_no_call
 from test_runner import _check_expected
-
 
 OUT = {
     "messages": history_no_call[:-1]
@@ -34,9 +33,7 @@ BASE_EXPECTED = {
             },
             id="tools",
         ),
-        pytest.param(
-            {"must_contain": ["Steam"]}, {"must_contain": ["Steam"], "success": False}, id="contain-false"
-        ),
+        pytest.param({"must_contain": ["Steam"]}, {"must_contain": ["Steam"], "success": False}, id="contain-false"),
         pytest.param({"must_contain": ["onedrive"]}, {"success": True}, id="contain-true"),
         pytest.param(
             {"tool_calls": [], "tools_match": "exact"},

@@ -150,7 +150,11 @@ PATHS = [
     ("tool_message", "tool_message.tool_call_id", "на який виклик це відповідь"),
     ("tool_message", "tool_message.name", "який інструмент"),
     ("tool_message", "tool_message.content[:60]", "результат інструмента — РЯДОК з JSON, не словник"),
-    ("tool_message", 'json.loads(tool_message.content)["sections"]["startup"][0]["name"]', "словник — після json.loads"),
+    (
+        "tool_message",
+        'json.loads(tool_message.content)["sections"]["startup"][0]["name"]',
+        "словник — після json.loads",
+    ),
     ("План: `out` — PlanExecuteState після прогону", None, None),
     ("out", 'out["past_steps"][0]["step"]', "текст виконаного кроку"),
     ("out", 'out["past_steps"][0]["result"]["status"]', "статус відповіді виконавця на цей крок"),
@@ -266,12 +270,19 @@ for hit in result["results"]:
 
 def agent_run() -> None:
     SECTIONS.append("# Агент-виконавець ДЗ №1 (підграф одного кроку)\n")
-    llm = FakeModel(AIMessage("", tool_calls=[call("get_inventory", {"sections": ["startup"]}, "call_1")]),
-                    AIMessage("В автозапуску 4 програми"))
+    llm = FakeModel(
+        AIMessage("", tool_calls=[call("get_inventory", {"sections": ["startup"]}, "call_1")]),
+        AIMessage("В автозапуску 4 програми"),
+    )
     graph = agent.build_graph(llm, FakeModel(answered("В автозапуску 4 програми")))
 
-    initial = {"messages": [HumanMessage("що в автозапуску?")], "steps": 0, "started_at": time.monotonic(),
-               "stop_reason": None, "response": None}
+    initial = {
+        "messages": [HumanMessage("що в автозапуску?")],
+        "steps": 0,
+        "started_at": time.monotonic(),
+        "stop_reason": None,
+        "response": None,
+    }
     chunks = list(graph.stream(initial, stream_mode=["updates", "values"]))
     # стан, який бачить route: перший повний стан (values), де останнє повідомлення — виклик інструмента.
     # guard тут нічого не змінює, тож це той самий стан, що й після вузла agent
@@ -290,7 +301,7 @@ for c in message.tool_calls:
 """,
     )
     section(
-        "graph.stream(..., stream_mode=[\"updates\", \"values\"]) — перші порції",
+        'graph.stream(..., stream_mode=["updates", "values"]) — перші порції',
         "Кожна порція — пара (режим, дані). updates: {назва вузла: що він змінив}; values: увесь стан.",
         [chunks[0], chunks[1]],
         """
@@ -300,8 +311,10 @@ for mode, data in graph.stream(state, stream_mode=["updates", "values"]):
 """,
     )
 
-    llm = FakeModel(AIMessage("", tool_calls=[call("get_inventory", {"sections": ["startup"]}, "call_1")]),
-                    AIMessage("В автозапуску 4 програми"))
+    llm = FakeModel(
+        AIMessage("", tool_calls=[call("get_inventory", {"sections": ["startup"]}, "call_1")]),
+        AIMessage("В автозапуску 4 програми"),
+    )
     graph = agent.build_graph(llm, FakeModel(answered("В автозапуску 4 програми")))
     out = agent.run_agent(graph, "що в автозапуску?")
     CONTEXT["tool_message"] = next(m for m in out["messages"] if type(m).__name__ == "ToolMessage")
@@ -325,8 +338,10 @@ out["response"]["sources"][0]["tool"]     # джерела відповіді
 
 def plan_run() -> None:
     SECTIONS.append("# Plan-and-Execute: стан графа і знімок чекпойнтера\n")
-    ex_llm = FakeModel(AIMessage("", tool_calls=[call("get_inventory", {"sections": ["startup"]}, "call_1")]),
-                       AIMessage("В автозапуску 4 програми"))
+    ex_llm = FakeModel(
+        AIMessage("", tool_calls=[call("get_inventory", {"sections": ["startup"]}, "call_1")]),
+        AIMessage("В автозапуску 4 програми"),
+    )
     ex = agent.build_graph(ex_llm, FakeModel(answered("В автозапуску 4 програми")))
     graph = plan_execute.build_graph(
         FakeModel(Plan(goal="Показати автозапуск", steps=["Отримати список автозапуску"])),
@@ -392,15 +407,20 @@ def hitl_run() -> None:
     def paused_agent(*replies):
         g = agent.build_graph(FakeModel(*replies), FakeModel(answered("Готово")), checkpointer=InMemorySaver())
         cfg = {"configurable": {"thread_id": f"hitl-{time.perf_counter_ns()}"}}
-        state = {"messages": [HumanMessage("вимкни Steam")], "steps": 0, "started_at": time.monotonic(),
-                 "stop_reason": None, "response": None}
+        state = {
+            "messages": [HumanMessage("вимкни Steam")],
+            "steps": 0,
+            "started_at": time.monotonic(),
+            "stop_reason": None,
+            "response": None,
+        }
         chunks = list(g.stream(state, cfg, stream_mode=["updates", "values"]))
         return g, cfg, chunks
 
     g, cfg, chunks = paused_agent(AIMessage("", tool_calls=[disable]), AIMessage("Steam вимкнено"))
     section(
         "Порція stream у момент паузи",
-        "Пауза приходить як updates з ключем \"__interrupt__\" — це не вузол, і замість словника "
+        'Пауза приходить як updates з ключем "__interrupt__" — це не вузол, і замість словника '
         "оновлення там кортеж Interrupt. Розбір update його має пропускати.",
         [c for c in chunks if c[0] == "updates" and "__interrupt__" in c[1]],
         """

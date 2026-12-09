@@ -44,12 +44,12 @@ import json
 import time
 
 import pytest
+from fakes import FakeModel
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command, Interrupt
 
 import config
-from fakes import FakeModel
 from planning import Plan, ReplanDecision
 from response import ModelAnswer
 
@@ -296,7 +296,9 @@ def test_print_state_waiting(capsys):
     import plan_execute
 
     values = {"query": "вимкни Steam", "past_steps": [], "response": None}
-    waiting = (Interrupt(value={"tool": "disable_startup_item", "args": {"name": "Steam", "reason": REASON}, "id": "call_1"}),)
+    waiting = (
+        Interrupt(value={"tool": "disable_startup_item", "args": {"name": "Steam", "reason": REASON}, "id": "call_1"}),
+    )
 
     plan_execute._print_state(values, ("executor",), waiting)
     out = capsys.readouterr().out

@@ -21,6 +21,7 @@ from tools import (
     _apply_actions,
     _diff_section,
     _last_metrics_at,
+    _load_actions,
     _load_inventory,
     _matches,
     _save_action,
@@ -32,7 +33,6 @@ from tools import (
     get_inventory,
     get_resource_metrics,
 )
-
 
 # ============================== get_resource_metrics ==============================
 
@@ -55,9 +55,7 @@ class TestMetricsInput:
 
     def test_metrics_end_less_now(self):
         with pytest.raises(ValidationError, match="Кінець періоду повинен бути раніше за поточний час"):
-            MetricsInput(
-                start=datetime(2026, 10, 23, 8, 0, 0), end=datetime.now(config.timezone) + timedelta(hours=1)
-            )
+            MetricsInput(start=datetime(2026, 10, 23, 8, 0, 0), end=datetime.now(config.timezone) + timedelta(hours=1))
 
     def test_metrics_remove_duplicates(self):
         sample = MetricsInput(
@@ -186,9 +184,7 @@ class TestGetResourceMetrics:
 
 class TestInventoryInput:
     def test_sections_remove_duplicates(self):
-        sample = InventoryInput(
-            at=datetime(2026, 10, 23, 8, 0, 0), sections=["  hardware ", "DRIVERS", "os", "OS"]
-        )
+        sample = InventoryInput(at=datetime(2026, 10, 23, 8, 0, 0), sections=["  hardware ", "DRIVERS", "os", "OS"])
         assert sample.sections == ["hardware", "drivers", "os"]
 
     def test_sections_validate_unknown(self):
@@ -470,9 +466,7 @@ class TestCompareInput:
 
     def test_compare_end_less_now(self):
         with pytest.raises(ValidationError, match="Кінець періоду повинен бути раніше за поточний час"):
-            CompareInput(
-                start=datetime(2026, 10, 23, 8, 0, 0), end=datetime.now(config.timezone) + timedelta(hours=1)
-            )
+            CompareInput(start=datetime(2026, 10, 23, 8, 0, 0), end=datetime.now(config.timezone) + timedelta(hours=1))
 
     def test_compare_start_end_equal(self):
         with pytest.raises(
@@ -521,15 +515,9 @@ class TestDiffSection:
             pytest.param([GPU_Nvidia_36, GPU_Intel], [GPU_Nvidia_36, GPU_Intel], EMPTY, id="no-changes"),
             pytest.param([GPU_Nvidia_36], [GPU_Nvidia_36_order], EMPTY, id="no-changes-order"),
             pytest.param([GPU_Nvidia_36], [GPU_Nvidia_36, WIFI], {**EMPTY, "added": [WIFI]}, id="added"),
-            pytest.param(
-                [], [WIFI, GPU_Nvidia_36], {**EMPTY, "added": [WIFI, GPU_Nvidia_36]}, id="added-reversed"
-            ),
-            pytest.param(
-                [GPU_Nvidia_36, GPU_Intel], [GPU_Intel], {**EMPTY, "removed": [GPU_Nvidia_36]}, id="removed"
-            ),
-            pytest.param(
-                [WIFI, GPU_Intel], [], {**EMPTY, "removed": [WIFI, GPU_Intel]}, id="removed-reversed"
-            ),
+            pytest.param([], [WIFI, GPU_Nvidia_36], {**EMPTY, "added": [WIFI, GPU_Nvidia_36]}, id="added-reversed"),
+            pytest.param([GPU_Nvidia_36, GPU_Intel], [GPU_Intel], {**EMPTY, "removed": [GPU_Nvidia_36]}, id="removed"),
+            pytest.param([WIFI, GPU_Intel], [], {**EMPTY, "removed": [WIFI, GPU_Intel]}, id="removed-reversed"),
             pytest.param(
                 [GPU_Nvidia_36],
                 [GPU_Nvidia_37],
@@ -845,7 +833,9 @@ class TestDisableStartup:
         assert result["at"] == config.now().isoformat()
         # дія записана в оверлей з причиною і часом
         assert json.loads(actions_file.read_text(encoding="utf-8")) == {
-            "actions": [{"action": "disable_startup", "name": "Steam", "reason": REASON, "at": config.now().isoformat()}]
+            "actions": [
+                {"action": "disable_startup", "name": "Steam", "reason": REASON, "at": config.now().isoformat()}
+            ]
         }
 
     def test_inventory_shows_disabled(self):
@@ -897,13 +887,38 @@ class TestDisableStartup:
 
     def test_parallel_saves_kept(self, actions_file):
         # ToolNode виконує виклики з одного повідомлення паралельно: одночасні записи не губляться
-        records = [{"action": "disable_startup", "name": f"item{i}", "reason": REASON, "at": config.now().isoformat()}
-                   for i in range(40)]
+        records = [
+            {"action": "disable_startup", "name": f"item{i}", "reason": REASON, "at": config.now().isoformat()}
+            for i in range(40)
+        ]
         with ThreadPoolExecutor(max_workers=8) as pool:
             list(pool.map(lambda r: _save_action(actions_file, r), records))
 
         saved = json.loads(actions_file.read_text(encoding="utf-8"))["actions"]
         assert sorted(a["name"] for a in saved) == sorted(r["name"] for r in records)
+
+    def test_read_during_save(self, actions_file):
+        # читання оверлею під час запису: write_text спершу обрізає файл, і без блокування на читанні
+        # паралельний виклик бачив порожній файл — JSONDecodeError (живий збій тесту HITL, 1 раз із ~70)
+        records = [
+            {"action": "disable_startup", "name": f"item{i}", "reason": REASON, "at": config.now().isoformat()}
+            for i in range(200)
+        ]
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            writes = [pool.submit(_save_action, actions_file, r) for r in records]
+            reads = [pool.submit(_load_actions, actions_file) for _ in records]
+            for future in writes + reads:
+                future.result()  # виняток у потоці піднімається тут
+
+    def test_parallel_disable_same_item(self, actions_file):
+        # «прочитав — перевірив — записав» має бути одним кроком: інакше два паралельні виклики обидва
+        # бачать Steam увімкненим і обидва пишуть дію
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            statuses = list(pool.map(lambda _: disable("Steam")["status"], range(16)))
+
+        assert statuses.count("disabled") == 1
+        assert statuses.count("already_disabled") == 15
+        assert len(json.loads(actions_file.read_text(encoding="utf-8"))["actions"]) == 1
 
     def test_already_disabled(self, actions_file):
         disable("Steam")

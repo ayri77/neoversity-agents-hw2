@@ -3,9 +3,6 @@
 import time
 
 import pytest
-
-import config
-from agent import AgentState
 from histories import (
     history_ABA,
     history_ABA_keys,
@@ -15,8 +12,10 @@ from histories import (
     history_repeat_diff_name,
     history_repeat_keys_order,
 )
-from safety import _find_repeat, _steps_exceeded, _timed_out, guard
 
+import config
+from agent import AgentState
+from safety import _find_repeat, _steps_exceeded, _timed_out, guard
 
 # ============================== _find_repeat ==============================
 

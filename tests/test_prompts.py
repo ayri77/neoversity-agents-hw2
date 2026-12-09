@@ -4,14 +4,12 @@ from agent import LLM_TOOLS
 from planning import Plan, ReplanDecision
 from prompts import schema_fields, tools_menu
 
-
 # ============================== Описи полів ==============================
 
 
 def test_schema_fields_plan():
     assert schema_fields(Plan) == (
-        f"- goal: {Plan.model_fields['goal'].description}\n"
-        f"- steps: {Plan.model_fields['steps'].description}"
+        f"- goal: {Plan.model_fields['goal'].description}\n- steps: {Plan.model_fields['steps'].description}"
     )
 
 

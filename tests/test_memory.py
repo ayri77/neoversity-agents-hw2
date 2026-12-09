@@ -5,16 +5,16 @@
 """
 
 import pytest
+from fakes import FakeModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.checkpoint.memory import InMemorySaver
+from test_plan_execute import DONE, decision, fake_executor
 
-from fakes import FakeModel
 # модуль, а не імена з нього: поки add_or_reset і new_question не написано, падають лише ці тести,
 # а не збирання всього набору
 import plan_execute
 from planning import Plan
 from response import ModelAnswer
-from test_plan_execute import DONE, decision, fake_executor
 
 QUERY_1 = "Що змінилося в автозапуску за тиждень?"
 QUERY_2 = "А що з драйверами?"
@@ -47,7 +47,10 @@ class FailOnceModel(FakeModel):
 
 class TestReducer:
     def test_reducer_appends(self):
-        assert plan_execute.add_or_reset([{"step": "крок 1"}], [{"step": "крок 2"}]) == [{"step": "крок 1"}, {"step": "крок 2"}]
+        assert plan_execute.add_or_reset([{"step": "крок 1"}], [{"step": "крок 2"}]) == [
+            {"step": "крок 1"},
+            {"step": "крок 2"},
+        ]
 
     def test_reducer_resets(self):
         # None — сигнал «нове питання»: кроки попереднього питання прибираються
@@ -190,7 +193,12 @@ class TestHistory:
         plan_execute.planner(planner_state(history), planner_llm=llm)
 
         assert [m.content for m in llm.request[1:-1]] == [
-            "питання 3", "відповідь 3", "питання 4", "відповідь 4", "питання 5", "відповідь 5",
+            "питання 3",
+            "відповідь 3",
+            "питання 4",
+            "відповідь 4",
+            "питання 5",
+            "відповідь 5",
         ]
         assert llm.request[-1].content == QUERY_2
 

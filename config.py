@@ -5,7 +5,6 @@ from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-
 # ============================== Шляхи й часовий пояс ==============================
 
 timezone = ZoneInfo("Europe/Berlin")
@@ -82,8 +81,8 @@ LLM_REQUEST_TIMEOUT_S = 30
 LLM_COLD_START_TIMEOUT = 120
 
 PROMPT_VERSION = "4"
-PLANNER_PROMPT_VERSION = "1"
-REPLANNER_PROMPT_VERSION = "1"
+PLANNER_PROMPT_VERSION = "2"
+REPLANNER_PROMPT_VERSION = "2"
 RESPONDER_PROMPT_VERSION = "1"
 
 
@@ -99,6 +98,6 @@ KNOWLEDGE_DIR = PROJECT_DIR / "data" / "knowledge"
 CHROMA_PATH = PROJECT_DIR / "chroma_db"
 KNOWLEDGE_COLLECTION = "knowledge"
 EMBEDDING_MODEL = "bge-m3"
-CHUNK_MAX_WORDS = 80   # ліміт чанка у словах, без заголовка; вибір — за живим порівнянням 300/120/80/50
+CHUNK_MAX_WORDS = 80  # ліміт чанка у словах, без заголовка; вибір — за живим порівнянням 300/120/80/50
 CHUNK_OVERLAP_WORDS = 0  # скільки слів попереднього чанка повторювати на початку наступного
-KNOWLEDGE_TOP_K = 3     # скільки чанків повертає пошук
+KNOWLEDGE_TOP_K = 3  # скільки чанків повертає пошук

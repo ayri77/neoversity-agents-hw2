@@ -13,24 +13,23 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 from langchain_core.runnables import Runnable
 from langchain_ollama import ChatOllama
 from langchain_openai import ChatOpenAI
-from langgraph.graph import END, START, MessagesState, StateGraph
-from langgraph.prebuilt import ToolNode
-from langgraph.types import interrupt, Command
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.errors import GraphBubbleUp
+from langgraph.graph import END, START, MessagesState, StateGraph
+from langgraph.prebuilt import ToolNode
+from langgraph.types import Command, interrupt
 
 import config
+from knowledge import search_knowledge
 from prompts import SYSTEM_PROMPTS
 from response import STOP_REASONS, ModelAnswer, answer_request, code_response, collect_sources
 from safety import guard
-from tools import compare_snapshots, get_inventory, get_resource_metrics, disable_startup_item
-from knowledge import search_knowledge
-
+from tools import compare_snapshots, disable_startup_item, get_inventory, get_resource_metrics
 
 # ============================== Налаштування агента ==============================
 
 LLM_TOOLS = [get_inventory, get_resource_metrics, compare_snapshots, search_knowledge, disable_startup_item]
-ACTION_TOOLS = {"disable_startup_item"} # дії агента, які потребують підтвердження користувача (HITL)
+ACTION_TOOLS = {"disable_startup_item"}  # дії агента, які потребують підтвердження користувача (HITL)
 
 
 # ============================== Стан графа ==============================
@@ -121,7 +120,7 @@ def run_agent(graph: Runnable, query: str) -> dict:
         # values — увесь стан цілком; потрібен лише останній, його повернув би invoke
         for mode, data in graph.stream(initial_state, stream_mode=["updates", "values"]):
             if mode == "updates" and "__interrupt__" in data:
-                continue            
+                continue
             if mode == "updates":
                 # рівно одна пара «вузол: оновлення»; якщо раптом дві — краще впасти, ніж записати хибний час
                 [(node, update)] = data.items()
@@ -131,9 +130,7 @@ def run_agent(graph: Runnable, query: str) -> dict:
                 events.append(
                     {
                         "node": node,
-                        "timestamp": datetime.now(
-                            config.timezone
-                        ).isoformat(),  # справжній час, не config.now()
+                        "timestamp": datetime.now(config.timezone).isoformat(),  # справжній час, не config.now()
                         "duration_ms": round(duration * 1000),
                         "messages": messages,
                     }
@@ -193,7 +190,7 @@ def route(state: AgentState) -> str:
 
 
 def review(state: AgentState) -> Command[Literal["tools", "agent"]]:
-    """Опрацювання дій користувача: перегляд і редагування."""    
+    """Опрацювання дій користувача: перегляд і редагування."""
     decisions = {}
     message = state["messages"][-1]
     for call in message.tool_calls:
@@ -201,7 +198,7 @@ def review(state: AgentState) -> Command[Literal["tools", "agent"]]:
             decisions[call["id"]] = interrupt({"tool": call["name"], "args": call["args"], "id": call["id"]})
             if decisions[call["id"]]["action"] == "reject":
                 break
-    else: # не було reject
+    else:  # не було reject
         calls = []
         for call in message.tool_calls:
             decision = decisions.get(call["id"])
@@ -221,7 +218,7 @@ def review(state: AgentState) -> Command[Literal["tools", "agent"]]:
             content = "Не виконано: у цьому кроці користувач відхилив іншу дію."
         replies.append(ToolMessage(content, tool_call_id=call["id"], name=call["name"]))
 
-    return Command(update={"messages": replies, "started_at": time.monotonic()},goto="agent")
+    return Command(update={"messages": replies, "started_at": time.monotonic()}, goto="agent")
 
 
 def respond(state: AgentState, answer_llm: Runnable) -> dict:
@@ -249,7 +246,7 @@ def respond(state: AgentState, answer_llm: Runnable) -> dict:
 # ============================== Збірка графа ==============================
 
 
-def build_graph(llm: Runnable, answer_llm: Runnable, checkpointer: BaseCheckpointSaver|None=None) -> Runnable:
+def build_graph(llm: Runnable, answer_llm: Runnable, checkpointer: BaseCheckpointSaver | None = None) -> Runnable:
     """Зібрати граф: agent → guard → review або tools або respond."""
     builder = StateGraph(AgentState)
 

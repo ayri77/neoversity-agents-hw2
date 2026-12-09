@@ -5,6 +5,7 @@ __pycache__/
 data/real/
 runs/
 
-agent_state.db*
+# agent_state.db здається разом із ДЗ №2 (вимога завдання); службові файли SQLite — ні
+agent_state.db-*
 chroma_db/
 actions.json

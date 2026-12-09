@@ -5,8 +5,9 @@
 Форма values — та сама, що повертає graph.get_state(run_config).values.
 """
 
-import plan_execute
 from test_plan_execute import step_entry
+
+import plan_execute
 
 QUERY = "Що змінилося в автозапуску за тиждень?"
 

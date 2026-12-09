@@ -3,7 +3,6 @@ from pydantic import ValidationError
 
 from planning import Plan, ReplanDecision
 
-
 PLAN = {"goal": "З'ясувати, що змінилося в автозавантаженні", "steps": ["Порівняти знімки"]}
 DECISION = {"reasoning": "Даних досить", "action": "finish"}
 

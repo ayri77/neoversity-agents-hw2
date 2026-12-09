@@ -4,7 +4,6 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-
 REPLAN_ACTIONS = Literal["continue", "replan", "finish"]
 
 
@@ -13,8 +12,7 @@ class Plan(BaseModel):
 
     goal: str = Field(description="Мета: що саме треба з'ясувати для користувача, одним реченням.")
     steps: list[str] = Field(
-        description="Кроки по порядку. Кожен крок — одна дія, яку можна виконати одним-двома "
-        "викликами інструментів."
+        description="Кроки по порядку. Кожен крок — одна дія, яку можна виконати одним-двома викликами інструментів."
     )
 
 
@@ -30,6 +28,5 @@ class ReplanDecision(BaseModel):
     )
     updated_steps: list[str] | None = Field(
         default=None,
-        description="Лише якщо action = replan: кроки, що лишилися, по порядку. "
-        "Виконані кроки не повторюй.",
+        description="Лише якщо action = replan: кроки, що лишилися, по порядку. Виконані кроки не повторюй.",
     )

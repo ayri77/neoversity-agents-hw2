@@ -4,13 +4,13 @@
 Виконавець — справжній граф агента з ДЗ №1, підроблені лише моделі.
 """
 
+from fakes import FakeModel, SlowModel
 from langchain_core.messages import AIMessage
 from langgraph.types import Command
 
 import config
 from agent import LLM_TOOLS
 from agent import build_graph as build_agent_graph
-from fakes import FakeModel, SlowModel
 from plan_execute import OFF_TOPIC_ANSWER, RUN_STOP_REASONS, build_graph, executor, planner, replanner, responder
 from planning import Plan, ReplanDecision
 from response import ModelAnswer
@@ -234,7 +234,10 @@ class TestReplannerLimits:
     def test_time_sum(self):
         # бюджет — сума всіх кроків: кожен окремо в межах, разом — ні
         half = config.MAX_TOTAL_S / 2
-        past_steps = [step_entry("крок 0", "відповідь", duration_s=half), step_entry("крок 1", "відповідь", duration_s=half)]
+        past_steps = [
+            step_entry("крок 0", "відповідь", duration_s=half),
+            step_entry("крок 1", "відповідь", duration_s=half),
+        ]
         state = AFTER_STEP_1 | {"past_steps": past_steps}
         result = replanner(state, replanner_llm=FakeModel())
 
