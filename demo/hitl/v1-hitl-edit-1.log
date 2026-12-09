@@ -1,0 +1,9 @@
+===============
+query = Вимкни Steam з автозапуску.
+=====  steps  =====
+1. step = Отримати поточний знімок системи за допомогою get_inventory, щоб знайти точну назву Steam у секції автозапуску.; status = answered (26.2)
+	get_inventory ({'sections': ['startup']})
+next step: ('executor',)
+Виклик інструмента disable_startup_item({'name': 'Steam', 'reason': 'Користувач хоче вимкнути Steam з автозапуску згідно з планом.'})
+--approve | --reject [коментар] | --edit <назва>
+exit=0 time=94s
