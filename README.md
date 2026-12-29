@@ -1,5 +1,7 @@
 # Plan-and-Execute агент для ноутбука: пам'ять, база знань і підтвердження дій
 
+> Course homework 2: a Plan-and-Execute agent with memory, a knowledge base and human approval, on synthetic data. The final project, with an English README: [laptop-support-mas](https://github.com/ayri77/laptop-support-mas).
+
 ## 1. Опис проєкту
 
 Агент на LangGraph відповідає українською на питання про стан ноутбука і, якщо користувач просить,
